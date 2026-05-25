@@ -52,22 +52,22 @@ export const CHARACTERS = {
   },
   martial_artist: {
     id: 'martial_artist',
-    name: '格闘家',
-    subtitle: 'Martial Artist',
+    name: '幽波紋使い',
+    subtitle: 'Stand User',
     palette: {
-      bg1: '#2a1a10',
-      bg2: '#180c08',
-      skin: '#f4d2a8',
-      skinShade: '#c89868',
-      hair: '#16100c',
-      hairHi: '#3a2618',
-      eye: '#1a1410',
-      jacket: '#f4f0e6',
-      jacketHi: '#ffffff',
-      trim: '#1a1410',
-      cape: '#a83820',
-      mouth: '#7a3838',
-      glow: '#a8e8ff'
+      bg1: '#1a1830',
+      bg2: '#0d0c18',
+      skin: '#cdbef0',
+      skinShade: '#9a86c7',
+      hair: '#102a28',
+      hairHi: '#1f4a44',
+      eye: '#101018',
+      jacket: '#5b4aa8',
+      jacketHi: '#7d6fc7',
+      trim: '#d4af37',
+      cape: '#2a8c7a',
+      mouth: '#6a3a6a',
+      glow: '#66e0c0'
     }
   },
   sword_kirito: {
@@ -88,6 +88,26 @@ export const CHARACTERS = {
       cape: '#0a0a12',
       mouth: '#7a4a4a',
       glow: '#7ee0ff'
+    }
+  },
+  shadow_user: {
+    id: 'shadow_user',
+    name: '式神使い',
+    subtitle: 'Shikigami User',
+    palette: {
+      bg1: '#10131c',
+      bg2: '#070910',
+      skin: '#ecd2bb',
+      skinShade: '#bf9f86',
+      hair: '#0c0c12',
+      hairHi: '#23232e',
+      eye: '#2b3550',
+      jacket: '#1b2438',
+      jacketHi: '#28324a',
+      trim: '#6f7fa0',
+      cape: '#10141f',
+      mouth: '#7a4a4a',
+      glow: '#8f7bff'
     }
   }
 };
@@ -221,6 +241,7 @@ export class VtuberAvatar {
     else if (id === 'pink_alchemist') this._drawPinkAlchemist(ctx, cx, cy, w, h, hs, p);
     else if (id === 'martial_artist') this._drawMartialArtist(ctx, cx, cy, w, h, hs, p);
     else if (id === 'sword_kirito') this._drawSwordKirito(ctx, cx, cy, w, h, hs, p);
+    else if (id === 'shadow_user') this._drawSwordKirito(ctx, cx, cy, w, h, hs, p); // placeholder art
   }
 
   _drawArmAndSnap(ctx, shoulderX, shoulderY, hs, p, opts = {}) {

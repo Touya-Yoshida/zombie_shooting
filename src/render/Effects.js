@@ -16,8 +16,197 @@ export class Effects {
     this.lockMarkers = [];
     this.slashes = [];
     this.bullets = [];
+    this.anims = [];
     this.maxTracers = 32;
     this._initTracerPool();
+  }
+
+  // Generic timed animation hook. `fn(k, dt)` runs each frame with k in [0,1].
+  // If `group` is given it is removed + disposed when the animation finishes.
+  spawnAnim(durationS, fn, group = null) {
+    this.anims.push({ t: 0, dur: Math.max(0.001, durationS), fn, group });
+  }
+
+  // Character-specific ultimate spectacle. Purely visual — gameplay damage is
+  // applied centrally by UltimateSystem. `forward` should be roughly the
+  // camera's look direction; effects play out in a cone ahead of `origin`.
+  spawnUltimate(kind, origin, forward, opts = {}) {
+    const color = opts.color ?? 0xffffff;
+    const range = opts.range ?? 38;
+    const halfAngle = opts.halfAngle ?? Math.PI * 0.5;
+    const dir = forward.clone();
+    if (dir.lengthSq() < 1e-8) dir.set(0, 0, -1);
+    dir.normalize();
+
+    if (kind === 'fire') return this._ultFire(origin, dir, range, halfAngle, color);
+    if (kind === 'lightning') return this._ultLightning(origin, dir, range, halfAngle, color);
+    if (kind === 'fist') return this._ultFist(origin, dir, range, halfAngle, color);
+    if (kind === 'coffin') return this._ultCoffin(origin, dir, range, color);
+    return this._ultFire(origin, dir, range, halfAngle, color);
+  }
+
+  _coneSample(origin, dir, range, halfAngle, frac) {
+    // A ground point within the forward cone: take the horizontal look
+    // direction, rotate it by a random angle within ±halfAngle around Y, and
+    // step out `frac` of the range.
+    const f = new THREE.Vector3(dir.x, 0, dir.z);
+    if (f.lengthSq() < 1e-8) f.set(0, 0, -1);
+    f.normalize();
+    const a = (Math.random() - 0.5) * 2 * halfAngle;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const rx = f.x * ca - f.z * sa;
+    const rz = f.x * sa + f.z * ca;
+    const d = range * (0.3 + frac * 0.7);
+    return new THREE.Vector3(origin.x + rx * d, 0, origin.z + rz * d);
+  }
+
+  _ultFire(origin, dir, range, halfAngle, color) {
+    // A fan of large fireballs sweeping forward + an expanding ground firestorm.
+    const start = origin.clone();
+    start.y = 1.4;
+    const N = 7;
+    for (let i = 0; i < N; i++) {
+      const a = -halfAngle + (i / (N - 1)) * halfAngle * 2;
+      const fdir = dir.clone();
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const fx = fdir.x * ca - fdir.z * sa;
+      const fz = fdir.x * sa + fdir.z * ca;
+      fdir.set(fx, 0.02, fz).normalize();
+      setTimeout(() => {
+        this.spawnFireball(start.clone(), fdir, {
+          speed: 30, radius: 0.7, hitRadius: 1.4, damage: 0,
+          lifetime: range / 28, lightIntensity: 3.2, lightRange: 12
+        });
+      }, i * 35);
+    }
+    // Expanding firestorm dome
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 12),
+      new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity: 0.5,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+      })
+    );
+    const center = origin.clone().add(dir.clone().multiplyScalar(range * 0.45));
+    center.y = 0.5;
+    dome.position.copy(center);
+    this.scene.add(dome);
+    const light = new THREE.PointLight(color, 0, 40, 2);
+    light.position.copy(center).setY(3);
+    this.scene.add(light);
+    this.spawnAnim(0.9, (k) => {
+      const r = 2 + k * range * 0.5;
+      dome.scale.setScalar(r);
+      dome.material.opacity = 0.5 * (1 - k);
+      light.intensity = 5 * Math.sin(k * Math.PI);
+    }, dome);
+    this.spawnAnim(0.9, () => {}, light);
+  }
+
+  _ultLightning(origin, dir, range, halfAngle, color) {
+    // Several brilliant bolts striking down through the cone + a sky flash.
+    const strikes = 9;
+    for (let i = 0; i < strikes; i++) {
+      setTimeout(() => {
+        const ground = this._coneSample(origin, dir, range, halfAngle, Math.random());
+        const top = ground.clone().setY(22);
+        // jagged bolt: a few segments
+        let prev = top;
+        const segs = 5;
+        for (let s = 1; s <= segs; s++) {
+          const t = s / segs;
+          const p = top.clone().lerp(ground, t);
+          p.x += (Math.random() - 0.5) * 1.6 * (1 - t);
+          p.z += (Math.random() - 0.5) * 1.6 * (1 - t);
+          this.spawnTracer(prev, p);
+          prev = p;
+        }
+        this.spawnBurst(ground.clone().setY(0.3), {
+          count: 18, radius: 0.5, speed: 6, lifetime: 0.4,
+          colors: { hot: 0xffffff, cold: color }, flashColor: 0xddf4ff
+        });
+      }, i * 55);
+    }
+    const flash = new THREE.PointLight(color, 0, 50, 2);
+    flash.position.copy(origin).add(dir.clone().multiplyScalar(range * 0.4)).setY(8);
+    this.scene.add(flash);
+    this.spawnAnim(0.7, (k) => { flash.intensity = 6 * (1 - k); }, flash);
+  }
+
+  _ultFist(origin, dir, range, halfAngle, color) {
+    // One enormous pressure wave rolling forward.
+    const o = origin.clone();
+    o.y = 1.2;
+    this.spawnRepulsorWave(o, dir, {
+      maxRadius: range, damage: 0, angle: halfAngle * 2, duration: 0.7,
+      color, innerColor: 0xffffff, onHit: null
+    });
+    // A second, faster inner ring for punch.
+    setTimeout(() => {
+      this.spawnRepulsorWave(o.clone(), dir, {
+        maxRadius: range * 0.6, damage: 0, angle: halfAngle * 2, duration: 0.45,
+        color: 0xffffff, innerColor: color, onHit: null
+      });
+    }, 90);
+  }
+
+  _ultCoffin(origin, dir, range, color) {
+    // 黒棺 — a towering black coffin erupts around the target zone, edges
+    // glowing, then implodes.
+    const center = origin.clone().add(dir.clone().multiplyScalar(range * 0.4));
+    center.y = 0;
+    const group = new THREE.Group();
+    group.position.copy(center);
+    group.lookAt(center.clone().add(dir));
+
+    const W = 9, H = 13, D = 9;
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(W, H, D),
+      new THREE.MeshBasicMaterial({
+        color: 0x05010a, transparent: true, opacity: 0.9,
+        side: THREE.DoubleSide, depthWrite: false
+      })
+    );
+    box.position.y = H / 2;
+    group.add(box);
+
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(box.geometry),
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1, depthWrite: false })
+    );
+    edges.position.y = H / 2;
+    group.add(edges);
+
+    // Impaling blades (thin dark prisms) jutting inward from the faces.
+    const bladeMat = new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.85,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    for (let i = 0; i < 8; i++) {
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.5, 5, 4), bladeMat);
+      const a = (i / 8) * Math.PI * 2;
+      blade.position.set(Math.cos(a) * (W / 2 - 0.5), H / 2, Math.sin(a) * (D / 2 - 0.5));
+      blade.rotation.z = Math.PI / 2;
+      blade.rotation.y = -a;
+      group.add(blade);
+    }
+
+    const light = new THREE.PointLight(color, 0, 40, 2);
+    light.position.y = H / 2;
+    group.add(light);
+
+    this.scene.add(group);
+    this.spawnAnim(1.6, (k) => {
+      const grow = k < 0.25 ? k / 0.25 : 1;
+      const implode = k > 0.7 ? Math.max(0, 1 - (k - 0.7) / 0.3) : 1;
+      group.scale.set(grow, grow, grow);
+      box.scale.setScalar(implode < 1 ? Math.max(0.02, implode) : 1);
+      box.material.opacity = 0.9 * implode;
+      edges.material.opacity = implode;
+      bladeMat.opacity = 0.85 * (k > 0.7 ? implode : grow);
+      light.intensity = 4 * Math.sin(k * Math.PI);
+      group.rotation.y += 0.01;
+    }, group);
   }
 
   spawnSlash(origin, forward, opts = {}) {
@@ -683,6 +872,50 @@ export class Effects {
     this.bursts.push({ mesh: flash, lifetime: 0.18, maxLife: 0.18, scaleEnd: 2.4 });
   }
 
+  // 鵺: a jagged lightning bolt striking down onto a point, with a flash.
+  spawnLightningStrike(pos, color = 0x9fd8ff) {
+    const top = pos.clone().setY(pos.y + 18);
+    let prev = top;
+    const segs = 5;
+    for (let s = 1; s <= segs; s++) {
+      const t = s / segs;
+      const p = top.clone().lerp(pos, t);
+      p.x += (Math.random() - 0.5) * 1.4 * (1 - t);
+      p.z += (Math.random() - 0.5) * 1.4 * (1 - t);
+      this.spawnTracer(prev, p);
+      prev = p;
+    }
+    this.spawnBurst(pos.clone(), {
+      count: 18, radius: 0.5, speed: 6, lifetime: 0.4,
+      colors: { hot: 0xffffff, cold: color }, flashColor: 0xddf4ff
+    });
+    const light = new THREE.PointLight(color, 0, 16, 2);
+    light.position.copy(pos).setY(pos.y + 3);
+    this.scene.add(light);
+    this.spawnAnim(0.3, (k) => { light.intensity = 5 * (1 - k); }, light);
+  }
+
+  // 蝦蟇: a tongue that shoots out from `from` to `to` and retracts.
+  spawnTongue(from, to, color = 0x8fd86a) {
+    const dir = to.clone().sub(from);
+    const len = dir.length();
+    if (len < 0.01) return;
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
+    const tongue = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, len, 6), mat);
+    tongue.position.copy(from.clone().lerp(to, 0.5));
+    tongue.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    this.scene.add(tongue);
+    this.spawnAnim(0.18, (k) => {
+      const s = k < 0.4 ? k / 0.4 : 1 - (k - 0.4) / 0.6;
+      tongue.scale.set(1, Math.max(0.01, s), 1);
+      mat.opacity = 0.95 * (1 - k * 0.7);
+    }, tongue);
+    this.spawnBurst(to.clone(), {
+      count: 8, radius: 0.3, speed: 4, lifetime: 0.3,
+      colors: { hot: 0xffffff, cold: color }
+    });
+  }
+
   igniteZombie(zombie, opts = {}) {
     if (!zombie || !zombie.mesh || zombie.isDead?.()) return;
     const duration = opts.duration ?? 2.6;
@@ -824,6 +1057,29 @@ export class Effects {
     this._updateBursts(dt);
     this._updateBurns(dt);
     this._updateLockMarkers(dt, camera);
+    this._updateAnims(dt);
+  }
+
+  _updateAnims(dt) {
+    for (let i = this.anims.length - 1; i >= 0; i--) {
+      const a = this.anims[i];
+      a.t += dt;
+      const k = Math.min(1, a.t / a.dur);
+      try { a.fn(k, dt); } catch {}
+      if (a.t >= a.dur) {
+        if (a.group) {
+          this.scene.remove(a.group);
+          a.group.traverse((n) => {
+            if (n.geometry) n.geometry.dispose?.();
+            if (n.material) {
+              if (Array.isArray(n.material)) n.material.forEach((m) => m.dispose());
+              else n.material.dispose?.();
+            }
+          });
+        }
+        this.anims.splice(i, 1);
+      }
+    }
   }
 
   _updateFistAirs(dt, zombies) {

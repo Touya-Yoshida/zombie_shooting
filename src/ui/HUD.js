@@ -53,7 +53,8 @@ export class HUD {
     this.handOverlay.classList.toggle('calibrating', false);
     if (detected) {
       let label = 'TRACKING';
-      if (pose.twoHandPush) label = '💥 PUSH';
+      if (pose.summonPose) label = '🌑 SUMMON';
+      else if (pose.twoHandPush) label = '💥 PUSH';
       else if (pose.snapPrimed) label = '🔥 CHARGE';
       else if (pose.pistolPose) label = '🔫 AIM';
       else if (pose.gripPose) label = '⚔️ GRIP';

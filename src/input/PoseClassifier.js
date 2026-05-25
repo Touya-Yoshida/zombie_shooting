@@ -1,6 +1,13 @@
 import { CONFIG } from '../config.js';
 import { angle3, dist2D, ema } from '../util/math.js';
 
+// The view is mirrored (selfie): aim x is flipped elsewhere. Left/right slots
+// are assigned by on-screen position (not MediaPipe handedness, which is
+// unreliable in a mirrored feed). With mirroring on, the player's physical left
+// hand lands in the 'left' slot. Set to false if your camera feed is NOT
+// mirrored.
+const MIRROR_HANDEDNESS = true;
+
 const LM = {
   WRIST: 0,
   THUMB_CMC: 1,
@@ -61,6 +68,45 @@ function detectPistolPose(lm, t) {
   return indexExt && thumbExt && midCurl && ringCurl && pinkyCurl;
 }
 
+function dist3D(a, b) {
+  const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// Index finger pointing AT the camera (player jabs toward the screen). The key
+// discriminator vs. a fist/punch is finger EXTENSION measured in 3D: when you
+// point at the camera the index is straight (long in 3D even though its 2D
+// projection is short), while during a punch the index is curled (short). We
+// also require the other fingers curled and the index tip nearer the camera
+// than its knuckle (tip.z < mcp.z). Tune thresholds if needed.
+function detectPointAtCamera(lm) {
+  const wrist = lm[LM.WRIST];
+  const palm3D = dist3D(wrist, lm[LM.MIDDLE_MCP]);
+  if (palm3D < 1e-6) return false;
+  const idxExt = dist3D(lm[LM.INDEX_MCP], lm[LM.INDEX_TIP]) / palm3D;
+  const midExt = dist3D(lm[LM.MIDDLE_MCP], lm[LM.MIDDLE_TIP]) / palm3D;
+  const ringExt = dist3D(lm[LM.RING_MCP], lm[LM.RING_TIP]) / palm3D;
+  const pinkyExt = dist3D(lm[LM.PINKY_MCP], lm[LM.PINKY_TIP]) / palm3D;
+  // Index clearly extended; middle/ring/pinky curled (so it's a point, not a
+  // fist or an open palm).
+  const indexOut = idxExt > 1.05 && midExt < 1.0 && ringExt < 1.0 && pinkyExt < 1.0;
+  // Index tip aimed toward the camera (closer than its knuckle).
+  const towardCam = (lm[LM.INDEX_MCP].z - lm[LM.INDEX_TIP].z) / palm3D > 0.25;
+  return indexOut && towardCam;
+}
+
+// Orientation of a FIST about the forearm axis (palm up vs down), in roughly
+// [-1, 1]: + ≈ inner side / curled fingertips facing up, - ≈ facing down. For a
+// fist the curled fingertips sit above the knuckles when palm-up and below when
+// palm-down, so we compare their image-y. This uses ONLY x/y (no MediaPipe z)
+// and is chirality-independent, so it's robust regardless of left/right.
+function fistOrientation(lm) {
+  const palm = dist2D(lm[LM.WRIST], lm[LM.MIDDLE_MCP]) || 1e-6;
+  const mcpY = (lm[LM.INDEX_MCP].y + lm[LM.MIDDLE_MCP].y + lm[LM.RING_MCP].y + lm[LM.PINKY_MCP].y) / 4;
+  const tipY = (lm[LM.INDEX_TIP].y + lm[LM.MIDDLE_TIP].y + lm[LM.RING_TIP].y + lm[LM.PINKY_TIP].y) / 4;
+  return (mcpY - tipY) / palm; // + when fingertips are above the knuckles (palm up)
+}
+
 function detectGripPose(lm, t) {
   const indexCurl = !fingerExt(lm, LM.INDEX_MCP, LM.INDEX_TIP, t);
   const midCurl = !fingerExt(lm, LM.MIDDLE_MCP, LM.MIDDLE_TIP, t);
@@ -77,9 +123,11 @@ function emptyHandResult() {
     snapFired: false,
     openPalm: false,
     pointingIndex: false,
+    pointAtCamera: false,
     indexCurled: false,
     pistolPose: false,
     gripPose: false,
+    palmUp: 0,
     wristSnapUp: false,
     swingDown: false,
     punchFired: false,
@@ -141,6 +189,13 @@ export class PoseClassifier {
       twoHands: false,
       twoHandPush: false,
       twoHandPushFired: false,
+      summonPose: false,
+      gyokuken: false,
+      nue: false,
+      gama: false,
+      signDebug: '',
+      handCount: 0,
+      rawHands: '',
       reloadRequested: false,
       absentFrames: this.absentFrames,
       left: emptyHandResult(),
@@ -151,6 +206,7 @@ export class PoseClassifier {
       snapFired: false,
       openPalm: false,
       pointingIndex: false,
+      pointAtCamera: false,
       indexCurled: false,
       pistolPose: false,
       gripPose: false,
@@ -175,31 +231,28 @@ export class PoseClassifier {
     if (this.absentFrames > 0) this.absentFrames = 0;
     out.present = true;
     out.twoHands = result.landmarks.length >= 2;
+    out.handCount = result.landmarks.length;
+    out.rawHands = (result.handedness || [])
+      .map((h) => `${h?.[0]?.categoryName || '?'}${(h?.[0]?.score ?? 0).toFixed(2)}`)
+      .join(' ');
 
-    // Map hand indices to left/right slots based on MediaPipe handedness.
+    // Assign left/right slots by horizontal SCREEN position, not by MediaPipe's
+    // handedness (which is unreliable in a mirrored feed and was starving one
+    // slot). The view is mirrored, so displayed x = 1 - rawX. The hand further
+    // left on screen → 'left' slot; this also lines up with the player's
+    // physical hands and never starves a slot when two hands are present.
     const slotAssign = { left: -1, right: -1 };
-    const used = new Set();
-    if (result.handedness && result.handedness.length > 0) {
-      for (let i = 0; i < result.landmarks.length; i++) {
-        const cat = result.handedness[i]?.[0];
-        if (!cat) continue;
-        const slot = cat.categoryName === 'Right' ? 'right' : 'left';
-        if (slotAssign[slot] < 0) {
-          slotAssign[slot] = i;
-          used.add(i);
-        }
-      }
-      // If a slot is still empty but a hand was unassigned (e.g. both labeled
-      // the same), drop the leftover into the empty slot.
-      for (const slot of ['left', 'right']) {
-        if (slotAssign[slot] < 0) {
-          for (let i = 0; i < result.landmarks.length; i++) {
-            if (!used.has(i)) { slotAssign[slot] = i; used.add(i); break; }
-          }
-        }
-      }
-    } else {
-      slotAssign.right = 0;
+    const order = result.landmarks.map((lm, i) => ({
+      i,
+      dx: MIRROR_HANDEDNESS ? 1 - (lm[LM.MIDDLE_MCP]?.x ?? lm[LM.WRIST].x)
+                            : (lm[LM.MIDDLE_MCP]?.x ?? lm[LM.WRIST].x)
+    }));
+    order.sort((a, b) => a.dx - b.dx); // left-to-right across the screen
+    if (order.length >= 2) {
+      slotAssign.left = order[0].i;
+      slotAssign.right = order[order.length - 1].i;
+    } else if (order.length === 1) {
+      slotAssign[order[0].dx < 0.5 ? 'left' : 'right'] = order[0].i;
     }
 
     for (const slot of ['left', 'right']) {
@@ -209,7 +262,7 @@ export class PoseClassifier {
         out[slot] = emptyHandResult();
         continue;
       }
-      out[slot] = this._classifyHand(result.landmarks[idx], this.hands[slot], nowMs);
+      out[slot] = this._classifyHand(result.landmarks[idx], this.hands[slot], nowMs, slot === 'right');
     }
 
     // Two-hand push (open palms, wrists close)
@@ -226,6 +279,47 @@ export class PoseClassifier {
         out.twoHandPush = true;
         if (!this.lastTwoHandPush) out.twoHandPushFired = true;
       }
+
+      // Summon pose (魔虚羅): both hands FISTS, one turned inner-side UP and the
+      // other inner-side DOWN (opposite fist orientations). Direction-agnostic
+      // about which hand is which, so it's robust to left/right. Now stable
+      // since slots are assigned by screen position.
+      if (out.left.gripPose && out.right.gripPose) {
+        const hi = Math.max(out.left.palmUp, out.right.palmUp);
+        const lo = Math.min(out.left.palmUp, out.right.palmUp);
+        if (hi > 0.2 && lo < -0.2) out.summonPose = true;
+      }
+
+      // --- 伏黒恵 normal-attack hand signs (玉犬 / 鵺 / 蝦蟇) ---
+      // Robust, trackable approximations of the shadow-puppet signs:
+      //  蝦蟇 : both hands' fingertips meet (dome), wrists held apart.
+      //  玉犬 : both thumbs extended ("ears"), hands brought close.
+      //  鵺   : both open palms with fingers pointing up ("wings"), hands close.
+      const tipsC = (lm) => ({
+        x: (lm[LM.INDEX_TIP].x + lm[LM.MIDDLE_TIP].x + lm[LM.RING_TIP].x + lm[LM.PINKY_TIP].x) / 4,
+        y: (lm[LM.INDEX_TIP].y + lm[LM.MIDDLE_TIP].y + lm[LM.RING_TIP].y + lm[LM.PINKY_TIP].y) / 4
+      });
+      const tcL = tipsC(lmL), tcR = tipsC(lmR);
+      const tipsDist = dist2D(tcL, tcR) / palmRef;
+      const thumbExtL = fingerRatio(lmL, LM.THUMB_MCP, LM.THUMB_TIP) > 1.3;
+      const thumbExtR = fingerRatio(lmR, LM.THUMB_MCP, LM.THUMB_TIP) > 1.3;
+      const upL = tcL.y < lmL[LM.WRIST].y - 0.03; // fingertips above the wrist
+      const upR = tcR.y < lmR[LM.WRIST].y - 0.03;
+      // Thumbs pointing UP (tips above wrist) = the dog's "ears" — more specific
+      // than merely extended, so a relaxed hand doesn't trigger 玉犬.
+      const thumbUpL = thumbExtL && lmL[LM.THUMB_TIP].y < lmL[LM.WRIST].y - 0.04;
+      const thumbUpR = thumbExtR && lmR[LM.THUMB_TIP].y < lmR[LM.WRIST].y - 0.04;
+
+      if (tipsDist < 1.2 && wristRatio > 2.5) {
+        out.gama = true;                                       // 蝦蟇: dome / tips meet
+      } else if (palmA && palmB && upL && upR && wristRatio < 5.0) {
+        out.nue = true;                                        // 鵺: open palms, fingers UP (check first)
+      } else if (thumbUpL && thumbUpR && !(upL && upR) && wristRatio < 4.0) {
+        out.gyokuken = true;                                   // 玉犬: thumbs-UP ears, fingers not raised
+      }
+      out.signDebug =
+        `tips:${tipsDist.toFixed(2)} wrist:${wristRatio.toFixed(2)} ` +
+        `thumbUp:${thumbUpL ? 1 : 0}${thumbUpR ? 1 : 0} fingUp:${upL ? 1 : 0}${upR ? 1 : 0}`;
     }
     this.lastTwoHandPush = out.twoHandPush;
 
@@ -242,6 +336,7 @@ export class PoseClassifier {
       out.snapFired = out.snapFired || h.snapFired;
       out.openPalm = out.openPalm || h.openPalm;
       out.pointingIndex = out.pointingIndex || h.pointingIndex;
+      out.pointAtCamera = out.pointAtCamera || h.pointAtCamera;
       out.indexCurled = out.indexCurled || h.indexCurled;
       out.pistolPose = out.pistolPose || h.pistolPose;
       out.gripPose = out.gripPose || h.gripPose;
@@ -253,7 +348,7 @@ export class PoseClassifier {
     return out;
   }
 
-  _classifyHand(lm, state, nowMs) {
+  _classifyHand(lm, state, nowMs, isRight = true) {
     const fingerT = CONFIG.POSE.FINGER_EXT_THRESHOLD;
     const out = emptyHandResult();
     out.present = true;
@@ -265,8 +360,10 @@ export class PoseClassifier {
     const snapDist = snapRatio(lm);
     out.openPalm = openPalm;
     out.pointingIndex = pointing;
+    out.pointAtCamera = detectPointAtCamera(lm);
     out.pistolPose = pistol;
     out.gripPose = grip;
+    out.palmUp = fistOrientation(lm);
 
     let aimX, aimY;
     if (pistol || pointing) {

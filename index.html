@@ -97,6 +97,9 @@
           <li>親指と中指を近づける → <b>炎チャージ</b></li>
           <li>指を弾く（パッチン）→ <b>火球を発射</b></li>
           <li>手を画面外に出す → <b>クールダウン</b></li>
+          <li>3体倒す → <b>必殺技チャージ完了</b>（キャラごとに発動方法が異なる）</li>
+          <li><b>魔法使い</b>: 両手を合わせる（合掌）→ 呪文「黒棺」を詠唱して発動<br><span style="opacity:.7">※音声認識はChrome/Edge推奨。うまく進まない時は[スペース]で送り</span></li>
+          <li><b>幽波紋使い</b>: 人差し指を立てる → <b>ザ・ワールド</b>（9秒間 敵停止＆無敵）</li>
         </ul>
 
         <div class="select-section">
@@ -113,7 +116,13 @@
 
         <button id="start-btn">スタート（カメラ許可）</button>
         <button id="recalibrate-btn" style="display:none">再キャリブレーション</button>
+        <button type="button" id="gesture-debug-btn">🖐️ ジェスチャーデバッグ（敵なし）</button>
       </div>
+    </div>
+
+    <div id="gesture-debug" style="display:none">
+      <div id="gesture-debug-readout"></div>
+      <button type="button" id="gesture-debug-exit">タイトルへ戻る</button>
     </div>
 
     <div id="calibration-overlay" style="display:none">

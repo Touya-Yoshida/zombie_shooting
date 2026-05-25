@@ -21,6 +21,20 @@ export class GameState {
     this.modeId = 'timed';
     this.timeLimitMs = CONFIG.GAME_MODES.TIMED.durationMs;
     this.onChange = null;
+    // 「ザ・ワールド」: while active, enemies freeze and the player is invulnerable.
+    this.timeStopUntilMs = 0;
+  }
+
+  startTimeStop(nowMs, durationMs) {
+    this.timeStopUntilMs = nowMs + durationMs;
+  }
+
+  isTimeStopped(nowMs) {
+    return nowMs < this.timeStopUntilMs;
+  }
+
+  timeStopRemainingMs(nowMs) {
+    return Math.max(0, this.timeStopUntilMs - nowMs);
   }
 
   setMode(modeId) {
@@ -41,11 +55,13 @@ export class GameState {
     this.kills = 0;
     this.startTimeMs = nowMs;
     this.endTimeMs = 0;
+    this.timeStopUntilMs = 0;
     this.setState(STATE.PLAYING);
   }
 
   takeDamage(dmg, nowMs) {
     if (this.state !== STATE.PLAYING) return;
+    if (this.isTimeStopped(nowMs)) return; // invulnerable during time stop
     this.hp = Math.max(0, this.hp - dmg);
     this.lastDamageTimeMs = nowMs;
     if (this.hp <= 0) {

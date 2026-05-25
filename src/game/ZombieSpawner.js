@@ -58,11 +58,16 @@ export class ZombieSpawner {
     return Math.max(4, Math.round(CONFIG.ZOMBIES.MAX_CONCURRENT * this.maxConcurrentMul));
   }
 
-  update(dt, nowMs, playerPos, gameState, audio) {
+  update(dt, nowMs, playerPos, gameState, audio, shikigami = null) {
+    // During a time stop, freeze spawning (existing zombies self-freeze in
+    // Zombie.update) and keep the spawn clock from accumulating a burst.
+    const frozen = gameState.isTimeStopped?.(nowMs);
+    if (frozen) this.lastSpawnMs = nowMs;
     const interval = this.computeInterval(nowMs);
     const maxConc = this._maxConcurrent();
     const aliveCount = this.zombies.filter((z) => !z.isDead()).length;
     if (
+      !frozen &&
       nowMs - this.lastSpawnMs > interval &&
       aliveCount < maxConc
     ) {
@@ -79,24 +84,44 @@ export class ZombieSpawner {
       this.lastSpawnMs = nowMs;
     }
 
-    // Sort by horizontal (XZ) distance to player; only the N nearest in melee
-    // range deal damage. Player has y ~= 1.7 while zombie origin is y=0, so we
-    // must ignore the vertical gap or melee detection always fails.
+    // Each zombie targets the NEAREST of the player or any active shikigami.
+    // Player attacks deal continuous DPS (capped to N simultaneous attackers);
+    // shikigami take discrete hits on an interval until their HP runs out.
     const maxAttackers = CONFIG.ZOMBIES.MAX_SIMULTANEOUS_ATTACKERS ?? 4;
-    const sorted = this.zombies
-      .filter((z) => !z.isDead())
-      .map((z) => {
-        const dx = playerPos.x - z.mesh.position.x;
-        const dz = playerPos.z - z.mesh.position.z;
-        return { z, d: Math.hypot(dx, dz) };
-      })
+    const meleeRange = CONFIG.ZOMBIES.MELEE_RANGE;
+    const dps = CONFIG.ZOMBIES.MELEE_DPS;
+    const shList = shikigami ? shikigami.targets() : [];
+
+    const xz = (pos, z) => Math.hypot(pos.x - z.mesh.position.x, pos.z - z.mesh.position.z);
+    const alive = this.zombies.filter((z) => !z.isDead());
+    const assign = alive.map((z) => {
+      let tgtPos = playerPos, type = 'player', ref = null, best = xz(playerPos, z);
+      for (const s of shList) {
+        const d = xz(s.root.position, z);
+        if (d < best) { best = d; tgtPos = s.root.position; type = 'shikigami'; ref = s; }
+      }
+      return { z, tgtPos, type, ref, d: best };
+    });
+
+    // Cap how many player-targeting zombies can land hits (nearest first).
+    const playerMelee = assign
+      .filter((a) => a.type === 'player' && a.d < meleeRange)
       .sort((a, b) => a.d - b.d);
-    let attackers = 0;
-    for (const { z, d } of sorted) {
-      const inMelee = d < CONFIG.ZOMBIES.MELEE_RANGE;
-      const canAttack = inMelee && attackers < maxAttackers;
-      if (canAttack) attackers++;
-      z.update(dt, nowMs, playerPos, gameState, audio, canAttack);
+
+    for (const a of assign) {
+      let canAttack = false;
+      let onMelee = null;
+      if (a.type === 'player') {
+        canAttack = a.d < meleeRange && playerMelee.indexOf(a) < maxAttackers;
+        onMelee = (dt2, now2) => gameState.takeDamage(dps * dt2, now2);
+      } else {
+        const s = a.ref;
+        canAttack = true;
+        onMelee = (dt2, now2) => {
+          if (now2 - (s.lastHitMs || 0) > 700) { s.lastHitMs = now2; s.takeHit(); }
+        };
+      }
+      a.z.update(dt, nowMs, a.tgtPos, gameState, audio, canAttack, onMelee);
     }
     this.zombies = this.zombies.filter((z) => !z.isDead());
   }

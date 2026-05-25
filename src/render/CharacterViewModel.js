@@ -1,25 +1,27 @@
 import * as THREE from 'three';
+import { toonMaterial } from './toon.js';
 
 const PALETTES = {
   flame_colonel:   { skin: 0xf4d6b6, cuff: 0x16243a, trim: 0xd4a948, glow: 0xffaa44 },
   pink_alchemist:  { skin: 0xffe1cd, cuff: 0xc8336c, trim: 0xfbf6ee, glow: 0xff66cc },
-  martial_artist:  { skin: 0xf4d2a8, cuff: 0xf4f0e6, trim: 0x1a1410, glow: 0xa8e8ff },
-  sword_kirito:    { skin: 0x14141a, cuff: 0x222228, trim: 0xa0a0a8, glow: 0x66ccff }
+  martial_artist:  { skin: 0x7d6fc7, cuff: 0xd4af37, trim: 0xffe066, glow: 0x66e0c0 },
+  sword_kirito:    { skin: 0x14141a, cuff: 0x222228, trim: 0xa0a0a8, glow: 0x66ccff },
+  shadow_user:     { skin: 0xecd2bb, cuff: 0x1b2438, trim: 0x6f7fa0, glow: 0x8f7bff }
 };
 
-// Lambert material with double-sided rendering — required so the mirrored
+// Toon (cel-shaded) material, double-sided — required so the mirrored
 // (left-side) hand still renders correctly when scale.x = -1 inverts winding.
 function mat(color, opts = {}) {
-  return new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, ...opts });
+  return toonMaterial(color, { side: THREE.DoubleSide, ...opts });
 }
 
 function emissiveMat(color, intensity = 0.6) {
-  return new THREE.MeshLambertMaterial({
-    color, emissive: color, emissiveIntensity: intensity, side: THREE.DoubleSide
+  return toonMaterial(color, {
+    emissive: color, emissiveIntensity: intensity, side: THREE.DoubleSide
   });
 }
 
-const CHARS = ['flame_colonel', 'pink_alchemist', 'martial_artist', 'sword_kirito'];
+const CHARS = ['flame_colonel', 'pink_alchemist', 'martial_artist', 'sword_kirito', 'shadow_user'];
 
 export class CharacterViewModel {
   constructor(camera) {
@@ -58,7 +60,8 @@ export class CharacterViewModel {
       recoilAnim: 0,
       swingAnim: 0,
       boltAnim: 0,
-      smoothPrimed: 0
+      smoothPrimed: 0,
+      punchCount: 0
     };
   }
 
@@ -68,6 +71,7 @@ export class CharacterViewModel {
     else if (id === 'pink_alchemist') g = this._buildPalmHand();
     else if (id === 'martial_artist') g = this._buildFistHand();
     else if (id === 'sword_kirito') g = this._buildSwordHand();
+    else if (id === 'shadow_user') g = this._buildPalmHand(); // open hand for forming signs
     else g = new THREE.Group();
 
     if (slot === 'left') {
@@ -123,6 +127,9 @@ export class CharacterViewModel {
     const idx = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.075, 0.018), mat(p.skin));
     idx.position.set(-0.020, 0.085, 0);
     g.add(idx);
+    const idxTip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), mat(p.skin));
+    idxTip.position.set(-0.020, 0.122, 0);
+    g.add(idxTip);
 
     const midPivot = new THREE.Group();
     midPivot.position.set(0, 0.045, 0);
@@ -130,6 +137,9 @@ export class CharacterViewModel {
     const mid = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.05, 0.018), mat(p.skin));
     mid.position.set(0, 0.025, 0);
     midPivot.add(mid);
+    const midTip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), mat(p.skin));
+    midTip.position.set(0, 0.05, 0);
+    midPivot.add(midTip);
     midPivot.rotation.set(0.55, 0, 0);
     g.userData.midPivot = midPivot;
 
@@ -189,6 +199,18 @@ export class CharacterViewModel {
       fin.rotation.z = f.rotZ;
       fin.rotation.x = f.rotX;
       g.add(fin);
+      // Rounded fingertip — reads much softer than a flat box end up close.
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), mat(p.skin));
+      tip.position.set(
+        f.x + Math.sin(-f.rotZ) * f.len,
+        f.y + f.len + Math.cos(f.rotZ) * 0,
+        0
+      );
+      g.add(tip);
+      // A small knuckle bump at the base of each finger.
+      const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), mat(p.skin));
+      knuckle.position.set(f.x, f.y, 0.004);
+      g.add(knuckle);
     }
 
     const glow = new THREE.Mesh(
@@ -222,37 +244,39 @@ export class CharacterViewModel {
     cuffStripe.rotation.x = Math.PI / 2 + 0.35;
     g.add(cuffStripe);
 
+    // Stand fist — chunkier than a human fist.
     const palm = new THREE.Mesh(
-      new THREE.BoxGeometry(0.085, 0.085, 0.075),
+      new THREE.BoxGeometry(0.10, 0.10, 0.09),
       mat(p.skin)
     );
     palm.position.set(0, 0.04, 0);
     g.add(palm);
 
-    const knuckleY = 0.06;
+    const knuckleY = 0.065;
     for (let i = 0; i < 4; i++) {
       const k = new THREE.Mesh(
-        new THREE.SphereGeometry(0.013, 10, 8),
+        new THREE.SphereGeometry(0.017, 10, 8),
         mat(p.skin)
       );
-      k.position.set(-0.030 + i * 0.020, knuckleY, -0.040);
+      k.position.set(-0.036 + i * 0.024, knuckleY, -0.048);
       g.add(k);
     }
 
     const thumb = new THREE.Mesh(
-      new THREE.BoxGeometry(0.020, 0.040, 0.020),
+      new THREE.BoxGeometry(0.024, 0.046, 0.024),
       mat(p.skin)
     );
-    thumb.position.set(-0.040, 0.040, -0.020);
+    thumb.position.set(-0.048, 0.040, -0.022);
     thumb.rotation.set(0, 0, 0.4);
     g.add(thumb);
 
-    const shade = new THREE.Mesh(
-      new THREE.BoxGeometry(0.080, 0.005, 0.04),
-      mat(0xc89868)
+    // Gold knuckle band (Star Platinum accent).
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(0.10, 0.014, 0.05),
+      mat(p.trim)
     );
-    shade.position.set(0, 0.058, -0.020);
-    g.add(shade);
+    band.position.set(0, 0.062, -0.030);
+    g.add(band);
 
     const aura = new THREE.Mesh(
       new THREE.SphereGeometry(0.05, 14, 10),
@@ -304,10 +328,11 @@ export class CharacterViewModel {
     g.userData.sword = sword;
 
     const pommel = new THREE.Mesh(
-      new THREE.SphereGeometry(0.018, 12, 8),
+      new THREE.SphereGeometry(0.02, 12, 8),
       mat(0x44444c)
     );
     pommel.position.set(0, -0.02, 0);
+    pommel.scale.set(1, 0.8, 1);
     sword.add(pommel);
     const grip = new THREE.Mesh(
       new THREE.CylinderGeometry(0.013, 0.013, 0.085, 10),
@@ -315,18 +340,50 @@ export class CharacterViewModel {
     );
     grip.position.set(0, 0.025, 0);
     sword.add(grip);
+    // Wrapped-leather rings along the grip.
+    for (let i = 0; i < 4; i++) {
+      const wrap = new THREE.Mesh(
+        new THREE.TorusGeometry(0.014, 0.004, 6, 12),
+        mat(0x2a2a30)
+      );
+      wrap.position.set(0, 0.0 + i * 0.022, 0);
+      wrap.rotation.x = Math.PI / 2;
+      sword.add(wrap);
+    }
     const guard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.11, 0.013, 0.025),
+      new THREE.BoxGeometry(0.11, 0.014, 0.026),
       mat(p.trim)
     );
     guard.position.set(0, 0.075, 0);
     sword.add(guard);
+    // Crossguard gem.
+    const gem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.015, 0),
+      emissiveMat(p.glow, 0.8)
+    );
+    gem.position.set(0, 0.075, 0.016);
+    sword.add(gem);
     const blade = new THREE.Mesh(
       new THREE.BoxGeometry(0.038, 0.62, 0.012),
       emissiveMat(0x8590a8, 0.25)
     );
     blade.position.set(0, 0.395, 0);
     sword.add(blade);
+    // Central fuller groove (darker inset down the blade).
+    const fuller = new THREE.Mesh(
+      new THREE.BoxGeometry(0.01, 0.56, 0.014),
+      mat(0x4a5060)
+    );
+    fuller.position.set(0, 0.385, 0);
+    sword.add(fuller);
+    // Tapered point.
+    const point = new THREE.Mesh(
+      new THREE.ConeGeometry(0.019, 0.08, 4),
+      emissiveMat(0x8590a8, 0.25)
+    );
+    point.position.set(0, 0.71, 0);
+    point.rotation.y = Math.PI / 4;
+    sword.add(point);
     const edge = new THREE.Mesh(
       new THREE.BoxGeometry(0.044, 0.62, 0.014),
       new THREE.MeshBasicMaterial({
@@ -381,7 +438,7 @@ export class CharacterViewModel {
     if (!a) return;
     if (kind === 'flame') a.snapAnim = 0.22;
     else if (kind === 'magicBolt') a.boltAnim = 0.18;
-    else if (kind === 'fistAir') a.recoilAnim = 0.24;
+    else if (kind === 'fistAir') { a.recoilAnim = 0.16; a.punchCount++; }
     else if (kind === 'slash') a.swingAnim = 0.40;
   }
 
@@ -456,21 +513,24 @@ export class CharacterViewModel {
       active.position.x = base.x;
       active.rotation.copy(baseRot);
     } else if (id === 'martial_artist') {
-      const u = a.recoilAnim > 0 ? a.recoilAnim / 0.24 : 0;
+      // Rapid Stand jabs (ORA ORA): each punch thrusts forward; consecutive
+      // punches alternate left/right for a flurry feel.
+      const u = a.recoilAnim > 0 ? a.recoilAnim / 0.16 : 0;
       const phase = 1 - u;
       let thrust;
       if (phase < 0.30) thrust = phase / 0.30;
       else thrust = 1 - (phase - 0.30) / 0.70;
       thrust = Math.max(0, Math.min(1, thrust));
-      active.position.x = base.x;
-      active.position.y = base.y + bob;
-      active.position.z = base.z - thrust * 0.18;
-      active.rotation.x = baseRot.x + thrust * 0.05;
-      active.rotation.z = baseRot.z - thrust * 0.05;
+      const side = (a.punchCount % 2) ? 1 : -1;
+      active.position.x = base.x + thrust * 0.05 * side;
+      active.position.y = base.y + bob - thrust * 0.02;
+      active.position.z = base.z - thrust * 0.26;
+      active.rotation.x = baseRot.x + thrust * 0.06;
+      active.rotation.z = baseRot.z - thrust * 0.05 * side;
       const aura = active.userData.aura;
       if (aura) {
-        aura.material.opacity = 0.25 + thrust * 0.65;
-        aura.scale.setScalar(0.7 + thrust * 1.6);
+        aura.material.opacity = 0.3 + thrust * 0.6;
+        aura.scale.setScalar(0.8 + thrust * 1.8);
       }
     } else if (id === 'sword_kirito') {
       const u = a.swingAnim > 0 ? a.swingAnim / 0.40 : 0;

@@ -4,3 +4,9 @@ dist/
 *.log
 .vite/
 .claude/
+
+# Raw asset packs (huge: FBX/OBJ/Blends). Only the trimmed glTF copies under
+# public/models/ are committed/deployed.
+src/Ultimate Monsters/
+src/Ultimate Modular Women - April 2022/
+src/Ultimate Stylized Nature - May 2022/

@@ -99,6 +99,12 @@ export class AudioBus {
       case 'slash':
         this._slash();
         break;
+      case 'ultimate':
+        this._ultimate();
+        break;
+      case 'chantBeat':
+        this._chantBeat();
+        break;
       default:
         break;
     }
@@ -129,6 +135,63 @@ export class AudioBus {
     this._envelope(og, now, 0.001, 0.01, 0.3, 0.05, 0.55);
     osc.start(now);
     osc.stop(now + 0.08);
+  }
+
+  // Soft confirmation tone when a chant verse is accepted.
+  _chantBeat() {
+    const now = this.ctx.currentTime;
+    [784, 1175].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = this.ctx.createGain();
+      osc.connect(g).connect(this.master);
+      this._envelope(g, now + i * 0.06, 0.005, 0.03, 0.2, 0.12, 0.12);
+      osc.start(now + i * 0.06);
+      osc.stop(now + i * 0.06 + 0.2);
+    });
+  }
+
+  // Big climactic boom for ultimate activation.
+  _ultimate() {
+    const now = this.ctx.currentTime;
+    // Deep rising sub
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(40, now);
+    sub.frequency.exponentialRampToValueAtTime(180, now + 0.5);
+    sub.frequency.exponentialRampToValueAtTime(50, now + 1.1);
+    const sg = this.ctx.createGain();
+    sub.connect(sg).connect(this.master);
+    this._envelope(sg, now, 0.02, 0.2, 0.7, 0.7, 0.7);
+    sub.start(now);
+    sub.stop(now + 1.2);
+
+    // Bright impact noise
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this._noiseBuffer(0.7);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(300, now);
+    bp.frequency.exponentialRampToValueAtTime(3000, now + 0.25);
+    bp.Q.value = 0.8;
+    const ng = this.ctx.createGain();
+    noise.connect(bp).connect(ng).connect(this.master);
+    this._envelope(ng, now, 0.005, 0.06, 0.5, 0.6, 0.5);
+    noise.start(now);
+    noise.stop(now + 0.7);
+
+    // Choir-like shimmer chord
+    [330, 415, 494, 659].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const g = this.ctx.createGain();
+      osc.connect(g).connect(this.master);
+      this._envelope(g, now + 0.05 + i * 0.02, 0.08, 0.2, 0.5, 0.5, 0.16);
+      osc.start(now + 0.05 + i * 0.02);
+      osc.stop(now + 1.0);
+    });
   }
 
   _slash() {

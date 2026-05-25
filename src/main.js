@@ -11,13 +11,19 @@ import { Calibration } from './input/Calibration.js';
 import { GameState, STATE } from './game/GameState.js';
 import { WeaponSystem } from './game/WeaponSystem.js';
 import { AbilitySystem } from './game/AbilitySystem.js';
+import { UltimateSystem } from './game/UltimateSystem.js';
 import { ZombieSpawner } from './game/ZombieSpawner.js';
+import { preloadZombieModel } from './render/ZombieModel.js';
+import { loadNatureMap } from './render/NatureMap.js';
+import { preloadShikigami } from './render/ShikigamiModel.js';
+import { ShikigamiManager } from './game/ShikigamiManager.js';
 import { AudioBus } from './audio/AudioBus.js';
 import { HUD } from './ui/HUD.js';
 import { Reticle } from './ui/Reticle.js';
 import { HandStatusOverlay } from './ui/HandStatusOverlay.js';
 import { VtuberAvatar, CHARACTERS, drawCharacterPreview } from './ui/VtuberAvatar.js';
 import { HandDemo } from './ui/HandDemo.js';
+import { characterPreview } from './ui/CharacterPreview3D.js';
 import { performHitscan } from './util/raycast.js';
 import { submitScore, getScores, computeScore, formatSurvivedMs, clearScores } from './game/HighScores.js';
 
@@ -57,6 +63,11 @@ const modeBadge = document.getElementById('mode-badge');
 const handDemoCanvas = document.getElementById('hand-demo');
 const handDemo = handDemoCanvas ? new HandDemo(handDemoCanvas) : null;
 const damageVignette = document.getElementById('damage-vignette');
+const gestureDebugBtn = document.getElementById('gesture-debug-btn');
+const gestureDebugOverlay = document.getElementById('gesture-debug');
+const gestureDebugReadout = document.getElementById('gesture-debug-readout');
+const gestureDebugExit = document.getElementById('gesture-debug-exit');
+let gestureDebug = false;
 
 const SELECT_KEY = 'flame_alchemist_select_v1';
 const stored = (() => {
@@ -106,6 +117,8 @@ function _makeCard(id, { compact = false, selectedId, onPick }) {
   card.appendChild(sub);
   card.addEventListener('click', () => onPick(id));
   drawCharacterPreview(cv, id);
+  // Upgrade the 2D preview to a rotating 3D character model if available.
+  characterPreview.attach(cv, id);
   return card;
 }
 
@@ -306,15 +319,17 @@ function renderGameoverScoreboard(mode, highlightRecord) {
 const ABILITY_INFO = {
   flame_colonel:  { label: 'FLAME',   desc: '指パッチン → 火球' },
   pink_alchemist: { label: 'BOLT',    desc: '開いた掌 → 魔法弾連射' },
-  martial_artist: { label: 'FIST',    desc: 'こぶしを突き出す → 拳の空気弾' },
-  sword_kirito:   { label: 'SLASH',   desc: '剣を振り下ろすと斬撃が飛ぶ' }
+  martial_artist: { label: 'STAND',   desc: 'こぶしを突き出す → スタンドの連打（近距離）' },
+  sword_kirito:   { label: 'SLASH',   desc: '剣を振り下ろすと斬撃が飛ぶ' },
+  shadow_user:    { label: 'SHIKI',   desc: '手印で式神召喚（玉犬/鵺/蝦蟇）/ こぶしで近接' }
 };
 
 const DIFFICULTY = {
   flame_colonel:  { spawnInterval: 1.85, maxConcurrent: 0.55 },
   pink_alchemist: { spawnInterval: 0.85, maxConcurrent: 1.10 },
   martial_artist: { spawnInterval: 1.05, maxConcurrent: 0.90 },
-  sword_kirito:   { spawnInterval: 1.00, maxConcurrent: 1.00 }
+  sword_kirito:   { spawnInterval: 1.00, maxConcurrent: 1.00 },
+  shadow_user:    { spawnInterval: 1.00, maxConcurrent: 1.05 }
 };
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -342,6 +357,8 @@ const handOverlay = new HandStatusOverlay(video, selectedCharacter);
 const raycaster = new THREE.Raycaster();
 const playerPos = new THREE.Vector3(0, CONFIG.PLAYER.EYE_HEIGHT, 0);
 const abilitySystem = new AbilitySystem({ audio, effects, gunView, camera, raycaster });
+const ultimateSystem = new UltimateSystem({ effects, camera, audio });
+const shikigamiManager = new ShikigamiManager(scene, effects);
 abilitySystem.setCharacters(effectiveCharacters());
 gunView.setCharacters(effectiveCharacters());
 abilitySystem.onFire = (kind, slot /*, pose */) => {
@@ -368,28 +385,68 @@ const CALIB_STEPS = [
 let currentCalibStepIdx = 0;
 let bootMode = 'idle';
 
+// Front-loaded camera/mic permission + MediaPipe load. Kicked off as soon as the
+// title screen is shown so both permission prompts appear at display time and
+// everything is ready by the time the player presses Start (no tempo break).
+let bootPromise = null;
+
+async function prewarm() {
+  const videoConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' };
+  let stream;
+  try {
+    // Request camera + microphone together so both permission prompts appear up
+    // front. The mic is only needed for the ultimate's voice chanting (Web
+    // Speech API), which opens its own capture later — so we just front-load the
+    // permission here and release the audio track immediately.
+    stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
+  } catch (e) {
+    // Mic denied/unavailable — fall back to camera only so the game still runs
+    // (voice chant degrades to the Space-key fallback).
+    stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+  }
+  video.srcObject = stream;
+  await video.play();
+  // We don't consume the audio stream directly; stop it so the mic isn't held
+  // open until the player actually starts chanting.
+  for (const track of stream.getAudioTracks()) track.stop();
+
+  await handTracker.init(video);
+
+  // Optional rigged enemy monsters (public/models/monsters/). Non-fatal: if
+  // absent/failed, zombies fall back to the procedural mesh.
+  await preloadZombieModel().catch(() => {});
+
+  // Optional Nature-asset background (public/models/nature/). Non-fatal: if it
+  // fails, the procedural props stay.
+  await loadNatureMap(scene).catch(() => {});
+
+  // Shikigami models for the 式神使い (public/models/shikigami/). Non-fatal.
+  await preloadShikigami().catch(() => {});
+}
+
+function startPrewarm() {
+  if (!bootPromise) {
+    bootPromise = prewarm().catch((e) => {
+      // Reset so a later Start press can retry the whole flow.
+      bootPromise = null;
+      throw e;
+    });
+  }
+  return bootPromise;
+}
+
 async function startApp() {
   startOverlay.style.display = 'none';
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-      audio: false
-    });
-    video.srcObject = stream;
-    await video.play();
-  } catch (e) {
-    alert('カメラの許可が必要です: ' + e.message);
-    startOverlay.style.display = 'flex';
-    return;
-  }
-
+  // AudioContext must be unlocked from the user gesture (the Start click).
   audio.unlock();
 
   hud.showBanner('読み込み中...', 5000);
   try {
-    await handTracker.init(video);
+    // Resolves instantly if the title-screen prewarm already finished.
+    await startPrewarm();
   } catch (e) {
-    alert('MediaPipeの読み込みに失敗しました: ' + e.message);
+    alert('カメラ／マイクの許可が必要です: ' + e.message);
+    startOverlay.style.display = 'flex';
     return;
   }
   hud.showBanner('', 0);
@@ -397,6 +454,43 @@ async function startApp() {
   // Snap detection is calibration-free; skip the calibration flow entirely.
   // (The Calibration / GunViewModel code is kept for the legacy gun mode.)
   enterPlay();
+}
+
+async function startGestureDebug() {
+  startOverlay.style.display = 'none';
+  audio.unlock();
+  hud.showBanner('読み込み中...', 5000);
+  try {
+    await startPrewarm();
+  } catch (e) {
+    alert('カメラの許可が必要です: ' + e.message);
+    startOverlay.style.display = 'flex';
+    return;
+  }
+  hud.showBanner('', 0);
+  // Reset systems; force the ultimate to always be ready so gestures can be
+  // tested without killing enemies. No spawner / no damage in this mode.
+  poseClassifier.reset();
+  abilitySystem.reset();
+  ultimateSystem.reset();
+  ultimateSystem.debugAlwaysReady = true;
+  shikigamiManager.reset();
+  const eff = effectiveCharacters();
+  abilitySystem.setCharacters(eff);
+  gunView.setCharacters(eff);
+  gameState.setState(STATE.BOOTING);
+  gestureDebug = true;
+  gestureDebugOverlay.style.display = 'flex';
+}
+
+function exitGestureDebug() {
+  gestureDebug = false;
+  ultimateSystem.debugAlwaysReady = false;
+  ultimateSystem.abort();
+  shikigamiManager.reset();
+  gestureDebugOverlay.style.display = 'none';
+  startOverlay.style.display = 'flex';
+  renderScoreboard();
 }
 
 function startCalibration() {
@@ -463,6 +557,8 @@ function enterPlay() {
   const eff = effectiveCharacters();
   abilitySystem.setCharacters(eff);
   abilitySystem.reset();
+  ultimateSystem.reset();
+  shikigamiManager.reset();
   gunView.setCharacters(eff);
   gameState.setMode(selectedMode);
   gameState.startGame(performance.now());
@@ -481,6 +577,8 @@ function enterPlay() {
 }
 
 function showGameOver(nowMs, victory = false) {
+  ultimateSystem.abort();
+  shikigamiManager.reset();
   gameoverTitle.textContent = victory ? 'MISSION COMPLETE' : 'GAME OVER';
   gameoverTitle.classList.toggle('gameover-victory', victory);
   const survivedMs = gameState.survivedMs(nowMs);
@@ -533,6 +631,7 @@ function restart() {
 }
 
 function backToTitle() {
+  ultimateSystem.abort();
   gameoverOverlay.style.display = 'none';
   startOverlay.style.display = 'flex';
   gameState.setState(STATE.BOOTING);
@@ -550,9 +649,23 @@ recalibrateBtn.addEventListener('click', () => {
   startApp();
 });
 
+if (gestureDebugBtn) gestureDebugBtn.addEventListener('click', startGestureDebug);
+if (gestureDebugExit) gestureDebugExit.addEventListener('click', exitGestureDebug);
+
 calibSkipBtn.addEventListener('click', () => {
   calibration.finishStep();
   enterCalibrationStep(currentCalibStepIdx + 1);
+});
+
+// Space advances the current chant verse — fallback when voice recognition is
+// unavailable or struggles with the archaic incantation.
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.key === ' ') {
+    if (gameState.state === STATE.PLAYING) {
+      ultimateSystem.fallbackAdvance();
+      e.preventDefault();
+    }
+  }
 });
 
 restartBtn.addEventListener('click', restart);
@@ -570,6 +683,35 @@ if (scoresClearBtn) {
   });
 }
 
+function updateGestureReadout(pose) {
+  if (!gestureDebugReadout) return;
+  const b = (v) => (v ? '✅' : '・');
+  const n = (v) => (v ?? 0).toFixed(2);
+  const L = pose.left || {};
+  const R = pose.right || {};
+  gestureDebugReadout.textContent =
+`GESTURE DEBUG  (敵なし)
+検出: ${b(pose.present)}   手の数: ${pose.handCount ?? 0}
+raw: ${pose.rawHands || '-'}
+
+── 両手 ──
+合掌 PUSH : ${b(pose.twoHandPush)}
+召喚 SUMMON: ${b(pose.summonPose)}   palmUp  L:${n(L.palmUp)}  R:${n(R.palmUp)}
+
+── 手印 ──
+玉犬 GYOKU : ${b(pose.gyokuken)}
+鵺   NUE   : ${b(pose.nue)}
+蝦蟇 GAMA  : ${b(pose.gama)}
+${pose.signDebug || ''}
+
+       　 L    R
+grip(グー): ${b(L.gripPose)}    ${b(R.gripPose)}
+palm(パー): ${b(L.openPalm)}    ${b(R.openPalm)}
+point     : ${b(L.pointingIndex)}    ${b(R.pointingIndex)}
+指さしcam : ${b(L.pointAtCamera)}    ${b(R.pointAtCamera)}
+snap(溜め): ${b(L.snapPrimed)}    ${b(R.snapPrimed)}`;
+}
+
 let lastFrame = performance.now();
 
 function loop(now) {
@@ -578,7 +720,23 @@ function loop(now) {
 
   const result = handTracker.detect(now);
 
-  if (gameState.state === STATE.CALIBRATING) {
+  if (gestureDebug) {
+    const pose = poseClassifier.classify(result, now);
+    if (pose.aimNDC) reticle.setNDC(pose.aimNDC);
+    const handPosed = pose.snapPrimed || pose.openPalm || pose.pointingIndex ||
+      pose.pistolPose || pose.gripPose || pose.twoHandPush || pose.summonPose || pose.pointAtCamera;
+    handOverlay.setSnapPrimed(handPosed);
+    handOverlay.draw(result);
+    gunView.setSnapPrimed?.(pose.left?.snapPrimed, 'left');
+    gunView.setSnapPrimed?.(pose.right?.snapPrimed, 'right');
+    // Run abilities + ultimate against an empty field so effects show but no
+    // enemies spawn and no damage is taken.
+    abilitySystem.update(pose, now, dt, { zombies: [], gameState, shikigami: shikigamiManager });
+    shikigamiManager.update(dt, now, [], playerPos, gameState);
+    ultimateSystem.update(pose, now, { zombies: [], gameState, characters: effectiveCharacters(), shikigami: shikigamiManager });
+    ultimateSystem.updateTimeStopUI(now, gameState);
+    updateGestureReadout(pose);
+  } else if (gameState.state === STATE.CALIBRATING) {
     handOverlay.setSnapPrimed(false);
     handOverlay.draw(result);
     const status = calibration.feedFrame(result);
@@ -598,9 +756,19 @@ function loop(now) {
     gunView.setSnapPrimed?.(pose.left?.snapPrimed, 'left');
     gunView.setSnapPrimed?.(pose.right?.snapPrimed, 'right');
 
-    abilitySystem.update(pose, now, dt, { zombies: zombieSpawner.zombies, gameState });
+    abilitySystem.update(pose, now, dt, { zombies: zombieSpawner.zombies, gameState, shikigami: shikigamiManager });
 
-    zombieSpawner.update(dt, now, playerPos, gameState, audio);
+    shikigamiManager.update(dt, now, zombieSpawner.zombies, playerPos, gameState);
+
+    ultimateSystem.update(pose, now, {
+      zombies: zombieSpawner.zombies,
+      gameState,
+      characters: effectiveCharacters(),
+      shikigami: shikigamiManager
+    });
+    ultimateSystem.updateTimeStopUI(now, gameState);
+
+    zombieSpawner.update(dt, now, playerPos, gameState, audio, shikigamiManager);
 
     gameState.checkTimeLimit(now);
 
@@ -653,3 +821,8 @@ bindScoreboardTabs();
 renderScoreboard();
 handDemo?.setCharacter(handMode === 'same' ? selectedCharacter : selectedRight);
 handDemo?.step();
+
+// Title screen is up — front-load camera/mic permission + MediaPipe now so the
+// player grants both before pressing Start and the game starts instantly.
+// (Errors here are non-fatal; Start retries and surfaces any problem then.)
+startPrewarm().catch(() => {});
