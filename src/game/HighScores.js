@@ -1,4 +1,5 @@
-const STORAGE_KEY = 'flame_alchemist_scores_v1';
+// 得点の付け方が変わったので新しい鍵に保存する。以前の記録(flame_alchemist_scores_v1)は消さずに残す
+const STORAGE_KEY = 'shikabane_scores_v2';
 const MAX_PER_MODE = 10;
 
 function loadAll() {
@@ -21,35 +22,24 @@ function saveAll(all) {
   } catch {}
 }
 
-export function computeScore({ kills, survivedMs, mode }) {
-  const survivedSec = Math.floor(survivedMs / 1000);
-  if (mode === 'endless') {
-    return kills * 100 + survivedSec;
-  }
-  return kills * 100 + Math.max(0, survivedSec);
-}
-
 export function getScores(mode) {
   const all = loadAll();
   return all[mode] || [];
-}
-
-export function getAllScores() {
-  return loadAll();
 }
 
 export function submitScore(entry) {
   const mode = entry.mode === 'endless' ? 'endless' : 'timed';
   const all = loadAll();
   const list = all[mode] || [];
-  const score = computeScore(entry);
+  const score = entry.score;
   const record = {
     score,
     kills: entry.kills,
     survivedMs: entry.survivedMs,
     mode,
-    character: entry.character,
-    cleared: !!entry.cleared,
+    chars: entry.chars,
+    rank: entry.rank,
+    cleared: !!entry.clear,
     date: Date.now()
   };
   list.push(record);
@@ -70,9 +60,3 @@ export function clearScores() {
   saveAll({ timed: [], endless: [] });
 }
 
-export function formatSurvivedMs(ms) {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const m = String(Math.floor(total / 60)).padStart(2, '0');
-  const s = String(total % 60).padStart(2, '0');
-  return `${m}:${s}`;
-}

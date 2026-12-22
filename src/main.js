@@ -1,828 +1,120 @@
+// 起動、画面の行き来、毎フレームの順番
+import './input/offline.js';
 import * as THREE from 'three';
-import { CONFIG } from './config.js';
-import { createScene } from './render/Scene.js';
-import { createCamera, handleResize } from './render/Camera.js';
-import { GunViewModel } from './render/GunViewModel.js';
-import { CharacterViewModel } from './render/CharacterViewModel.js';
-import { Effects } from './render/Effects.js';
+import '@fontsource/ibm-plex-mono/latin-500.css';
+import './style.css';
+import { Stage } from './render/Stage.js';
+import { Post } from './render/Post.js';
+import { Fx } from './render/Fx.js';
+import { HandRig } from './render/HandRig.js';
+import { load, loadAll, cloneModel } from './render/models.js';
 import { HandTracker } from './input/HandTracker.js';
-import { PoseClassifier } from './input/PoseClassifier.js';
-import { Calibration } from './input/Calibration.js';
-import { GameState, STATE } from './game/GameState.js';
-import { WeaponSystem } from './game/WeaponSystem.js';
-import { AbilitySystem } from './game/AbilitySystem.js';
-import { UltimateSystem } from './game/UltimateSystem.js';
-import { ZombieSpawner } from './game/ZombieSpawner.js';
-import { preloadZombieModel } from './render/ZombieModel.js';
-import { loadNatureMap } from './render/NatureMap.js';
-import { preloadShikigami } from './render/ShikigamiModel.js';
-import { ShikigamiManager } from './game/ShikigamiManager.js';
-import { AudioBus } from './audio/AudioBus.js';
-import { HUD } from './ui/HUD.js';
-import { Reticle } from './ui/Reticle.js';
-import { HandStatusOverlay } from './ui/HandStatusOverlay.js';
-import { VtuberAvatar, CHARACTERS, drawCharacterPreview } from './ui/VtuberAvatar.js';
-import { HandDemo } from './ui/HandDemo.js';
-import { characterPreview } from './ui/CharacterPreview3D.js';
-import { performHitscan } from './util/raycast.js';
-import { submitScore, getScores, computeScore, formatSurvivedMs, clearScores } from './game/HighScores.js';
+import { GestureEngine } from './input/GestureEngine.js';
+import { MouseInput } from './input/MouseInput.js';
+import { SpeechChant } from './input/SpeechChant.js';
+import { Audio } from './audio/Audio.js';
+import { Game } from './game/Game.js';
+import { Dojo } from './game/Dojo.js';
+import { Enemy, KINDS } from './game/Enemy.js';
+import { submitScore } from './game/HighScores.js';
+import { getUltimate } from './game/Spells.js';
+import { UI } from './ui/UI.js';
+import { Avatar } from './ui/Avatar.js';
+import { CHARS } from './ui/chars.js';
 
-const video = document.getElementById('video');
-const canvas = document.getElementById('three');
-const startOverlay = document.getElementById('start-overlay');
-const startBtn = document.getElementById('start-btn');
-const recalibrateBtn = document.getElementById('recalibrate-btn');
-const calibOverlay = document.getElementById('calibration-overlay');
-const calibTitle = document.getElementById('calib-title');
-const calibInstruction = document.getElementById('calib-instruction');
-const calibStep = document.getElementById('calib-step');
-const calibProgressBar = document.getElementById('calib-progress-bar');
-const calibStatus = document.getElementById('calib-status');
-const calibSkipBtn = document.getElementById('calib-skip-btn');
-const gameoverOverlay = document.getElementById('gameover-overlay');
-const gameoverTitle = document.getElementById('gameover-title');
-const finalTime = document.getElementById('final-time');
-const finalKills = document.getElementById('final-kills');
-const restartBtn = document.getElementById('restart-btn');
-const characterSelect = document.getElementById('character-select');
-const dualCharacterSelect = document.getElementById('dual-character-select');
-const characterSelectLeft = document.getElementById('character-select-left');
-const characterSelectRight = document.getElementById('character-select-right');
-const charSelectLabel = document.getElementById('char-select-label');
-const handModeSelect = document.getElementById('hand-mode-select');
-const modeSelect = document.getElementById('mode-select');
-const scoreboardList = document.getElementById('scoreboard-list');
-const scoreboardTabs = document.querySelectorAll('.scoreboard-tab');
-const scoresClearBtn = document.getElementById('scores-clear-btn');
-const gameoverCause = document.getElementById('gameover-cause');
-const gameoverRank = document.getElementById('gameover-rank');
-const gameoverScoreList = document.getElementById('gameover-scoreboard-list');
-const finalScore = document.getElementById('final-score');
-const backToTitleBtn = document.getElementById('back-to-title-btn');
-const modeBadge = document.getElementById('mode-badge');
-const handDemoCanvas = document.getElementById('hand-demo');
-const handDemo = handDemoCanvas ? new HandDemo(handDemoCanvas) : null;
-const damageVignette = document.getElementById('damage-vignette');
-const gestureDebugBtn = document.getElementById('gesture-debug-btn');
-const gestureDebugOverlay = document.getElementById('gesture-debug');
-const gestureDebugReadout = document.getElementById('gesture-debug-readout');
-const gestureDebugExit = document.getElementById('gesture-debug-exit');
-let gestureDebug = false;
+const $ = (s) => document.querySelector(s), Q = new URLSearchParams(location.search), IDS = Object.keys(CHARS), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const read = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return { ...d }; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 保存できなくても遊べる */ } };
+const set = read('shikabane_set_v1', { vol: .8, sens: 1.1, assist: 1, q: 'auto', calm: matchMedia('(prefers-reduced-motion: reduce)').matches, av: true, debug: false, dojo: false });
+const pick = read('flame_alchemist_select_v1', {}); const chars = { left: CHARS[pick.left] ? pick.left : IDS[0], right: CHARS[pick.right] ? pick.right : CHARS[pick.character] ? pick.character : IDS[0] };
 
-const SELECT_KEY = 'flame_alchemist_select_v1';
-const stored = (() => {
-  try { return JSON.parse(localStorage.getItem(SELECT_KEY) || '{}'); } catch { return {}; }
-})();
-const isValidChar = (id) => CHARACTERS[id] && id !== 'robo_pilot' && id !== 'special_forces';
-let selectedCharacter = isValidChar(stored.character) ? stored.character : 'flame_colonel';
-let handMode = stored.handMode === 'dual' ? 'dual' : 'same';
-let selectedRight = isValidChar(stored.rightCharacter) ? stored.rightCharacter : selectedCharacter;
-let selectedLeft = isValidChar(stored.leftCharacter) ? stored.leftCharacter : selectedCharacter;
-let selectedMode = stored.mode === 'endless' ? 'endless' : 'timed';
+const ui = new UI(), audio = new Audio(), canvas = $('#three');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.NoToneMapping; renderer.setPixelRatio(1); renderer.info.autoReset = false;
+const stage = new Stage(renderer), post = new Post(renderer), hands = { left: new HandRig('left'), right: new HandRig('right') }, engine = new GestureEngine(), mouse = new MouseInput(canvas), speech = new SpeechChant();
+let fx, game, dojo, avatar, tracker = null, inp = mouse, screen = 'load', paused = false, mode = 'timed', hero = null, back = 'title', busy = false;
 
-function persistSelection() {
-  try {
-    localStorage.setItem(SELECT_KEY, JSON.stringify({
-      character: selectedCharacter,
-      handMode,
-      leftCharacter: selectedLeft,
-      rightCharacter: selectedRight,
-      mode: selectedMode
-    }));
-  } catch {}
+// ---- 画質 ----
+const TOUCH = matchMedia('(pointer: coarse)').matches; document.body.classList.toggle('touch', TOUCH); ui.touch = TOUCH;
+let tier = set.q === 'auto' ? (TOUCH ? 1 : 2) : +set.q, ema = 14, hold = 0; if (Q.has('q')) tier = +Q.get('q');
+const RATIO = [.62, .85, 1];
+function resize() { const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio || 1, [1, 1.25, 1.6][tier]); post.samples = [0, 2, 4][tier]; post.levels = tier ? 5 : 4; renderer.setSize(Math.round(w * dpr), Math.round(h * dpr), false); post.setSize(w, h, dpr * RATIO[tier]); const c = stage.camera; c.aspect = w / h; c.fov = c.aspect < 1 ? 74 : c.aspect < 1.4 ? 62 : 55; c.updateProjectionMatrix(); ui.size(w, h, Math.min(2, devicePixelRatio || 1)); }
+function quality(q) { tier = q; stage.quality(q); if (fx) fx.p.cap = [700, 1400, 2400][q]; resize(); }
+function watch(real) { if (set.q !== 'auto' || Q.has('q') || document.hidden) return; ema += (Math.min(80, real * 1000) - ema) * .03; if (tracker?.stats.ms > 48 && tier > 0 && !watch.gave) { watch.gave = true; quality(tier - 1); hold = 6; } /* 認識が遅い時は描画を譲る */ hold -= real; if (hold > 0) return; if (ema > 21 && tier > 0) { quality(tier - 1); hold = 6; ema = 15; } }
+
+// ---- 題字 ----
+const show = (n) => { screen = n; ui.screen(n); $('#cam').classList.toggle('on', !!tracker && ['', 'prep', 'pause'].includes(n)); };
+async function heroIn(id) {
+  const token = (heroIn.k = (heroIn.k || 0) + 1), m = await load(CHARS[id].hero); if (token !== heroIn.k) return; if (hero) stage.scene.remove(hero.o); const o = cloneModel(m); o.traverse((q) => { if (q.isMesh) { q.castShadow = true; q.receiveShadow = true; q.frustumCulled = false; } }); const mix = new THREE.AnimationMixer(o), idle = mix.clipAction(m.clips.idle), cast = mix.clipAction(m.clips.cast); cast.setLoop(THREE.LoopOnce); cast.clampWhenFinished = true; idle.play(); const enter = heroIn.k > 1; if (enter) { cast.play(); idle.setEffectiveWeight(0); }
+  o.position.set(-.12, 0, -3.1); o.rotation.y = .14; o.scale.setScalar(1.06); hero = { o, mix, id, t: 0, blend: enter ? (t) => { const d = m.clips.cast.duration, w = Math.min(1, Math.max(0, (t - d + .5) / .5)), k = w * w * (3 - 2 * w); idle.setEffectiveWeight(k); cast.setEffectiveWeight(1 - k); } : null }; stage.scene.add(o); o.visible = screen !== '' && screen !== 'result'; if (heroIn.k > 1) { const p = V(-.12, 1, -3); if (id === 'flame_colonel') fx.embers(p, 40, 0xff8a3a, 1.4); if (id === 'pink_alchemist') fx.petals(p, 34, .7); if (id === 'martial_artist') fx.impact(p, 0x4af0c4, 1.4); if (id === 'sword_kirito') fx.cutLine(V(0, 1.2, -2.6), .5, 0x58c8ff, 4, .5); if (id === 'shadow_user') fx.ink(V(-.12, 0, -3), 1.7, 1.7); fx.light(p.add(V(.6, .4, .9)), CHARS[id].color, 9, 7); }
+}
+function describe(id) { const c = CHARS[id], w = $('.who'); w.style.setProperty('--c', c.color); $('#who-name').textContent = c.name; $('#who-role').textContent = c.role; $('#who-move').textContent = c.move; $('#who-tip').textContent = c.tip; }
+function picks() {
+  for (const s of ['left', 'right']) { const f = $(`#pick-${s}`); for (const id of IDS) { const c = CHARS[id], l = document.createElement('label'); l.className = 'tok'; l.title = c.name; l.style.setProperty('--c', c.color); l.innerHTML = `<input type="radio" name="p-${s}" value="${id}" aria-label="${c.name}"><span aria-hidden="true">${c.mark}</span>`; const i = l.firstChild; i.checked = chars[s] === id; i.addEventListener('change', () => { choose(s, id); audio.unlock(); audio.play('ui'); }); f.append(l); } }
+  $('#same').checked = chars.left === chars.right; $('#same').addEventListener('change', (e) => { if (e.target.checked) choose('right', chars.right); });
+}
+function choose(s, id) { chars[s] = id; if ($('#same').checked) chars.left = chars.right = id; for (const q of ['left', 'right']) for (const i of document.getElementsByName(`p-${q}`)) i.checked = i.value === chars[q]; write('flame_alchemist_select_v1', { ...pick, character: chars.right, ...chars }); describe(id); heroIn(id); }
+function title() { paused = false; dojo.close(); game.stop(); game._reset('timed'); mouse.on = false; stage.dawn = .1; show('title'); describe(chars.right); if (hero) hero.o.visible = true; audio.music('title'); }
+
+// ---- 始める ----
+async function equip() { await Promise.all([...['left', 'right'].map((s) => hands[s].set(chars[s])), avatar.set(chars.right)]); game.chars = { ...chars }; mouse.chars = { ...chars }; $('#signs').hidden = inp !== mouse || !Object.values(chars).includes('shadow_user'); }
+const awake = async () => { try { if (!awake.l || awake.l.released) awake.l = await navigator.wakeLock?.request('screen'); } catch { /* 非対応でも遊べる */ } }; // 手だけで遊ぶ間に画面が消えないように
+async function begin(kind) { if (busy) return; busy = true; audio.unlock(); awake(); if (TOUCH && !document.fullscreenElement) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {}); try { if (!warm.done) { show('prep'); prep('屍が起きるのを待っています', '', .8); await warm.p; } await equip(); if (hero) hero.o.visible = false; mouse.on = inp === mouse; $('#avatar').hidden = !set.av; show(''); if (kind === 'dojo') { game.start('timed', dojo); await dojo.begin(chars, () => { set.dojo = true; write('shikabane_set_v1', set); begin('play'); }); } else { dojo.close(); audio.play('go'); game.start(mode); } } finally { busy = false; } }
+const next = () => begin(set.dojo || Q.has('skip') ? 'play' : 'dojo');
+const prep = (h, p, k) => { $('#prep-h').textContent = h; $('#prep-p').textContent = p; $('#prep .bar').hidden = k == null; $('#prep .bar i').style.setProperty('--k', k || 0); };
+async function camera(go) {
+  audio.unlock(); inp = engine; if (tracker && !tracker.stopped) return go(); show('prep'); prep('カメラを使います', '手の動きを読み取るためです。映像はこの端末の中だけで使い、保存も送信もしません。', .15); const t = tracker = new HandTracker(); const live = () => tracker === t && screen === 'prep';
+  try { await t.openCamera($('#video')); } catch (e) { tracker = null; t.stop(); if (screen !== 'prep') return; const n = e?.name; prep('カメラを使えません', n === 'NotAllowedError' ? 'ブラウザーのアドレス欄にある鍵の印から、カメラを許可してください。マウスでも同じ技で遊べます。' : n === 'NotFoundError' ? 'カメラが見つかりません。つなぐか、マウスで遊んでください。' : 'ほかのアプリがカメラを使っているかもしれません。閉じてから、もう一度お試しください。'); return; }
+  if (!live()) { t.stop(); return; } $('#cam').style.aspectRatio = `${$('#video').videoWidth || 4} / ${$('#video').videoHeight || 3}`; $('#cam').classList.add('on'); prep('手を覚えています', '初めての時は十数秒かかります。', .5);
+  if (speech.supported && !Q.has('nomic')) { prep('マイクを使います', '奥義を声で唱えるためです。声の聞き取りはブラウザーの音声認識が行います。許可しなくても、手の形だけで唱えられます。', .55); try { const m = await navigator.mediaDevices.getUserMedia({ audio: true }); m.getTracks().forEach((q) => q.stop()); camera.mic = true; } catch { camera.mic = false; } prep('手を覚えています', '初めての時は十数秒かかります。', .7); }
+  t.onFrame = (f) => { engine.push(f); }; t.onLost = () => { tracker = null; pause(true); ui.advice('カメラが外れました。つなぎ直してから、題字に戻って始めてください。'); };
+  try { await t.init(); } catch (e) { console.error(e); tracker = null; t.stop(); if (screen === 'prep') prep('手を読み取れません', '通信を確かめて、ページを開き直してください。マウスでも遊べます。'); return; } if (!live()) { t.stop(); return; } prep('手が見えました', '', 1); go();
+}
+function ultKey() { if (screen !== '') return; if (game.ult) game.nextVerse(); else game.beginUlt(getUltimate(chars.right)); }
+function useMouse() { audio.unlock(); inp = mouse; if (tracker) { tracker.stop(); tracker = null; } next(); }
+function pause(p) { if (screen !== '' && screen !== 'pause' || !game.running && p) return; paused = p; audio.pause(p); show(p ? 'pause' : ''); }
+function finish(r) { const rec = submitScore(r); mouse.on = false; ui.result(r, rec); finish.mark = rec.record.date; finish.t = performance.now(); $('#again').textContent = inp === engine ? '手を合わせて、もう一夜' : 'もう一夜'; show('result'); if (!r.clear) audio.music('title'); else audio.music('dawn'); }
+function openSet(from) { back = from; for (const [k, i] of [['vol', 's-vol'], ['sens', 's-sens'], ['assist', 's-assist'], ['q', 's-q']]) $(`#${i}`).value = set[k]; $('#s-calm').checked = set.calm; $('#s-av').checked = set.av; $('#s-debug').checked = set.debug; show('set'); }
+function apply() { audio.volume(set.vol); engine.sensitivity = set.sens; game.assist = set.assist; fx.reduced = post.reduced = set.calm; $('#debug').hidden = !set.debug; $('#avatar').hidden = !set.av; write('shikabane_set_v1', set); }
+
+function wire() {
+  const on = (s, f, e = 'click') => $(s).addEventListener(e, f), snd = () => { audio.unlock(); audio.play('ui', { n: 1 }); };
+  on('#start', () => camera(next)); on('#ult', (e) => { e.currentTarget.blur(); ultKey(); }); for (const b of document.querySelectorAll('#signs button')) b.addEventListener('pointerdown', () => mouse.sign(b.dataset.k)); on('#mouse', useMouse); on('#prep-mouse', useMouse); on('#prep-back', () => { tracker?.stop(); tracker = null; title(); }); on('#to-dojo', () => { set.dojo = false; tracker || inp === engine ? camera(next) : (inp = mouse, begin('dojo')); }); on('#to-scores', () => { snd(); ui.board('timed', finish.mark); show('scores'); }); on('#to-set', () => { snd(); openSet('title'); }); on('#scores-back', () => title()); on('#set-back', () => (back === 'pause' ? show('pause') : title())); on('#pause-btn', () => pause(true)); on('#resume', () => pause(false)); on('#pause-title', () => { audio.pause(false); title(); }); on('#pause-set', () => openSet('pause')); on('#again', () => begin('play')); on('#res-title', title); on('#dojo-skip', () => dojo.next()); on('#dojo-end', () => dojo.finish());
+  for (const i of document.getElementsByName('mode')) i.addEventListener('change', () => { mode = i.value; }); for (const i of document.getElementsByName('tab')) i.addEventListener('change', () => ui.board(i.value, finish.mark));
+  const inpt = (s, k, f) => on(s, (e) => { set[k] = f(e.target); if (k === 'q') quality(set.q === 'auto' ? 2 : +set.q); apply(); if (k === 'vol') { audio.unlock(); audio.play('snap', { k: .4 }); } }, 'input'); inpt('#s-vol', 'vol', (e) => +e.value); inpt('#s-sens', 'sens', (e) => +e.value); inpt('#s-assist', 'assist', (e) => +e.value); inpt('#s-q', 'q', (e) => e.value); inpt('#s-calm', 'calm', (e) => e.checked); inpt('#s-av', 'av', (e) => e.checked); inpt('#s-debug', 'debug', (e) => e.checked);
+  addEventListener('resize', resize); document.addEventListener('visibilitychange', () => { if (document.hidden && screen === '') pause(true); });
+  addEventListener('keydown', (e) => { if (e.code === 'Escape') { if (screen === '') pause(true); else if (screen === 'pause') pause(false); else if (screen === 'scores' || screen === 'set') $(`#${screen} .row button`).click(); } if (e.code === 'Space' && screen === '') { e.preventDefault(); if (!e.repeat) ultKey(); } if (e.code === 'KeyP' && screen === '') pause(true); });
+  game.onEnd = finish; game.onChant = (s) => { if (s && inp === engine && camera.mic) { speech.onTranscript = (t) => game.heard(t); speech.start(); } else speech.stop(); }; game.onVerse = () => speech.resetSegment();
 }
 
-function effectiveCharacters() {
-  if (handMode === 'same') return { left: selectedCharacter, right: selectedCharacter };
-  return { left: selectedLeft, right: selectedRight };
+// ---- 毎フレーム ----
+const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]], bc = $('#bones').getContext('2d');
+function bones() { bc.clearRect(0, 0, 320, 240); for (const s of ['left', 'right']) { const h = engine[s]; if (!h.present || !h.image) continue; bc.strokeStyle = bc.fillStyle = CHARS[chars[s]].color; bc.globalAlpha = h.ghost ? .35 : 1; bc.lineWidth = 4; bc.lineJoin = 'round'; for (const b of BONES) { bc.beginPath(); b.forEach((i, n) => { const p = h.image[i]; n ? bc.lineTo(p.x * 320, p.y * 240) : bc.moveTo(p.x * 320, p.y * 240); }); bc.stroke(); } bc.globalAlpha = 1; } }
+const cam = stage.camera, look = V(), want = V(), focusP = V(); let last = performance.now(), adv = 0, dbg = 0, par = { x: 0, y: 0 };
+function frame(now) {
+  requestAnimationFrame(frame); let real = Math.min(.1, (now - last) / 1000); last = now; if (real <= 0) return; watch(real); renderer.info.reset(); mouse.update(real); const t = now / 1000, playing = screen === ''; let dt = real;
+  if (!paused) {
+    const ev = inp.drain(); if (playing) { for (const e of ev) game.handle(e); if (dojo.step) dojo.update(real, inp); dt = game.update(real, inp, performance.now()); } else if (screen === 'result') { if (inp === engine && now - finish.t > 1800 && ev.some((e) => e.type === 'clap')) begin('play'); dt = game.update(real, inp, now); }
+    for (const s of ['left', 'right']) hands[s].update(real, playing && !game.over ? (inp === mouse && s === 'left' && chars.left === chars.right && !mouse.down.left ? null : inp[s]) : null, game.hand[s].aim, t, cam.aspect); if (hero?.o.visible) { hero.t += real; hero.blend?.(hero.t); hero.mix.update(real); }
+  } else dt = 0;
+  // カメラ: 題字は人物へ寄り、戦闘では狙いへわずかに傾く
+  const r = mouse.raw || par; par.x += (r.x - par.x) * Math.min(1, real * 3); par.y += (r.y - par.y) * Math.min(1, real * 3); const B = cam.position; if (hero?.o.visible) { want.set(.10 + par.x * .16, 1.16 + par.y * .06, .05); focusP.set(.02, 1.22, -3.1); } else { const a = game.hand.right.aim, b = game.hand.left.aim, n = inp.right.present && inp.left.present && inp !== mouse ? .5 : 1, ax = inp.right.present ? a.x * n + (n < 1 ? b.x * n : 0) : inp.left.present ? b.x : 0; const over = game.over === 'dead' ? Math.min(1, game.overT * .8) : 0, dawn = game.over === 'dawn' ? Math.min(1, game.overT / 4) : 0; want.set(ax * .10, 1.62 + Math.sin(game.breath * 1.5) * .006 - over * .95 + dawn * .12, .02); focusP.set(ax * .85, 1.42 + over * .9 + dawn * 1.5, -8); }
+  const k = 1 - Math.exp(-real * (playing ? 7 : 3)); if (!frame.on) { frame.on = true; B.copy(want); look.copy(focusP); } frame.p ||= B.clone(); frame.p.lerp(want, k); look.lerp(focusP, k); B.copy(frame.p); cam.up.set(game.over === 'dead' ? .12 * Math.min(1, game.overT) : 0, 1, 0).normalize(); cam.lookAt(look);
+  const lit = hero?.o.visible ? 1 : 0; stage.key.intensity += (lit * 26 - stage.key.intensity) * Math.min(1, real * 4); stage.rim.intensity += (lit * 60 - stage.rim.intensity) * Math.min(1, real * 4); stage.key.visible = stage.rim.visible = lit > 0; stage.update(paused ? 0 : real); if (!paused) fx.update(dt, real); cam.updateMatrixWorld(); if (!paused && screen !== 'load') fx.dust(cam); post.U.ink.value += ((screen === 'load' ? 1 : 0) - post.U.ink.value) * Math.min(1, real * 1.6); post.render(stage.scene, cam, paused ? 0 : real);
+  if (playing) { ui.hud(game, inp, tracker); if (set.av) avatar.update(real, inp); audio.intensity(Math.min(1, game.enemies.filter((e) => e.alive).length / 9 + (game.combo > 9 ? .2 : 0))); } ui.draw(game, inp, real, playing && !game.over);
+  if (tracker && (playing || screen === 'prep')) { bones(); if ((adv += real) > .4) { const s = playing ? engine.advice(tracker.light) : null; ui.adv = s && s === ui.advS ? (ui.adv || 0) + adv : 0; ui.advS = s; adv = 0; ui.advice(ui.adv > 1.1 ? s : ''); } } else if (inp === mouse) ui.advice('');
+  if (set.debug && (dbg += real) > .15) { dbg = 0; const f = (h) => h.present ? `${h.pose || '-'} 開${+!!h.open} 握${+!!h.fist} 指${(h.ext || []).map((x) => x.toFixed(1)).join(' ')} 溜${(h.charge || 0).toFixed(2)} 速${(h.speed || 0).toFixed(1)}m/s 奥${(h.depth || 0).toFixed(2)}` : '見えない'; $('#debug').textContent = `左 ${f(inp.left)}\n右 ${f(inp.right)}\n両手 ${inp.two.clap ? '合掌 ' : ''}${inp.two.summon ? '拳 ' : ''}${inp.two.sign || ''}\n${tracker ? `認識 ${tracker.mode} ${tracker.stats.fps.toFixed(0)}fps ${tracker.stats.ms.toFixed(0)}ms 明るさ${(tracker.light ?? 0).toFixed(2)}` : 'マウス'}\n描画 ${(1000 / ema).toFixed(0)}fps 画質${tier} 面${(renderer.info.render.triangles / 1000 | 0)}千 命令${renderer.info.render.calls}`; }
 }
 
-function _makeCard(id, { compact = false, selectedId, onPick }) {
-  const c = CHARACTERS[id];
-  const card = document.createElement('button');
-  card.type = 'button';
-  card.className = 'char-card' + (compact ? ' compact' : '') + (id === selectedId ? ' selected' : '');
-  card.dataset.char = id;
-  const cv = document.createElement('canvas');
-  cv.width = compact ? 80 : 120;
-  cv.height = compact ? 96 : 144;
-  card.appendChild(cv);
-  const name = document.createElement('div');
-  name.className = 'char-name';
-  name.textContent = c.name;
-  card.appendChild(name);
-  const sub = document.createElement('div');
-  sub.className = 'char-sub';
-  sub.textContent = c.subtitle;
-  card.appendChild(sub);
-  card.addEventListener('click', () => onPick(id));
-  drawCharacterPreview(cv, id);
-  // Upgrade the 2D preview to a rotating 3D character model if available.
-  characterPreview.attach(cv, id);
-  return card;
+// 初めて出た敵や技で止まらないよう、遊ぶ前に全部を一度描いておく
+async function warm(M) {
+  Object.assign(M, await loadAll([...Object.keys(KINDS), 'shiki_dog', 'shiki_bird', 'shiki_toad', 'shiki_giant'])); const es = Object.keys(KINDS).map((k, i) => Enemy.get(k, M[k], game).spawn({ x: i - 3, z: -9 })), p = V(0, 1, -6); for (const e of es) e.root.position.y = -50; fx.explode(p, .5); fx.petals(p, 4); fx.slash(p, V(0, 0, -1), 0, 0x58c8ff); fx.cutLine(p, 0, 0xffffff); fx.ink(p, 1); fx.lightning(p, V(1, 1, -6)); fx.pillar(p); fx.coffin(p); fx.circle(p, V(0, 0, 1), 0xffffff); fx.dome(p, 0x66ffd0); await renderer.compileAsync?.(stage.scene, cam); for (const e of es) for (const t of [e.mat.map, e.mat.normalMap, e.mat.roughnessMap, e.mat.emissiveMap]) if (t) renderer.initTexture(t); es.forEach((e) => e.free()); fx.clear(); warm.done = true;
 }
 
-function _refreshCardSelection(container, selectedId) {
-  for (const el of container.querySelectorAll('.char-card')) {
-    el.classList.toggle('selected', el.dataset.char === selectedId);
-  }
+async function boot() {
+  const bar = $('#load i'), step = (k) => bar.style.setProperty('--k', k); await stage.build(); step(.25); fx = new Fx(stage, post); await fx.readyFist?.(); for (const s of ['left', 'right']) cam.add(hands[s].root); stage.scene.add(cam); step(.6); const M = {}; // 屍と式神は題字を見せてから読む
+  game = new Game({ stage, post, fx, audio, ui, models: M, hands }); dojo = new Dojo(game, ui, stage, false); dojo.touch = TOUCH; Object.defineProperty(dojo, 'useCam', { get: () => inp === engine }); avatar = new Avatar($('#avatar')); picks(); wire(); quality(tier); apply(); await heroIn(chars.right); step(.9); await document.fonts.load('40px "Yuji Boku"', '屍祓').catch(() => {});
+  if (TOUCH) { $('#mouse').textContent = '指で遊ぶ'; $('#prep-mouse').textContent = '指で遊ぶ'; }
+  await renderer.compileAsync?.(stage.scene, cam); step(1);
+  requestAnimationFrame(frame); title(); warm.p = warm(M).catch((e) => { console.error(e); ui.advice('通信が途切れました。ページを開き直してください。'); throw e; }); if (Q.has('mouse')) useMouse(); if (import.meta.env.DEV || Q.has('dbg')) window.__g = { game, engine, mouse, stage, post, fx, ui, dojo, audio, hands, renderer, chars, choose, begin, avatar, set, quality, get tracker() { return tracker; }, get hero() { return hero; }, tier: () => tier };
 }
-
-function applyCharacterSelection() {
-  const eff = effectiveCharacters();
-  abilitySystem.setCharacters?.(eff);
-  gunView.setCharacters?.(eff);
-  // Avatar / demo follow whichever character was last interacted with.
-  // For 'same' mode that's selectedCharacter; for 'dual' mode we show the right hand.
-  const focus = handMode === 'same' ? selectedCharacter : selectedRight;
-  handOverlay.setCharacter(focus);
-  handDemo?.setCharacter(focus);
-  updateAbilityHint();
-}
-
-function buildCharacterCards() {
-  // Single-grid (same mode)
-  characterSelect.innerHTML = '';
-  for (const id of Object.keys(CHARACTERS)) {
-    const card = _makeCard(id, {
-      selectedId: selectedCharacter,
-      onPick: (picked) => {
-        selectedCharacter = picked;
-        // Keep dual selections in sync until the user enters dual mode.
-        if (handMode === 'same') { selectedRight = picked; selectedLeft = picked; }
-        persistSelection();
-        _refreshCardSelection(characterSelect, selectedCharacter);
-        applyCharacterSelection();
-      }
-    });
-    characterSelect.appendChild(card);
-  }
-
-  // Dual-grid (dual mode) — left and right rows
-  characterSelectLeft.innerHTML = '';
-  characterSelectRight.innerHTML = '';
-  for (const id of Object.keys(CHARACTERS)) {
-    characterSelectLeft.appendChild(_makeCard(id, {
-      compact: true,
-      selectedId: selectedLeft,
-      onPick: (picked) => {
-        selectedLeft = picked;
-        persistSelection();
-        _refreshCardSelection(characterSelectLeft, selectedLeft);
-        applyCharacterSelection();
-      }
-    }));
-    characterSelectRight.appendChild(_makeCard(id, {
-      compact: true,
-      selectedId: selectedRight,
-      onPick: (picked) => {
-        selectedRight = picked;
-        persistSelection();
-        _refreshCardSelection(characterSelectRight, selectedRight);
-        applyCharacterSelection();
-      }
-    }));
-  }
-
-  applyHandModeUI();
-}
-
-function applyHandModeUI() {
-  if (handMode === 'same') {
-    characterSelect.style.display = '';
-    dualCharacterSelect.style.display = 'none';
-    if (charSelectLabel) charSelectLabel.textContent = 'キャラクターを選択';
-  } else {
-    characterSelect.style.display = 'none';
-    dualCharacterSelect.style.display = '';
-    if (charSelectLabel) charSelectLabel.textContent = '左右それぞれ選択';
-  }
-  if (handModeSelect) {
-    for (const el of handModeSelect.querySelectorAll('.hand-mode-card')) {
-      el.classList.toggle('selected', el.dataset.handmode === handMode);
-    }
-  }
-}
-
-function bindHandModeCards() {
-  if (!handModeSelect) return;
-  for (const card of handModeSelect.querySelectorAll('.hand-mode-card')) {
-    card.addEventListener('click', () => {
-      handMode = card.dataset.handmode;
-      persistSelection();
-      applyHandModeUI();
-      applyCharacterSelection();
-    });
-  }
-}
-
-function bindModeCards() {
-  for (const card of modeSelect.querySelectorAll('.mode-card')) {
-    card.classList.toggle('selected', card.dataset.mode === selectedMode);
-    card.addEventListener('click', () => {
-      selectedMode = card.dataset.mode;
-      persistSelection();
-      for (const el of modeSelect.querySelectorAll('.mode-card')) {
-        el.classList.toggle('selected', el.dataset.mode === selectedMode);
-      }
-      renderScoreboard();
-    });
-  }
-}
-
-let scoreboardTab = 'timed';
-function renderScoreboard(highlightRecord = null) {
-  scoreboardTab = selectedMode;
-  for (const t of scoreboardTabs) {
-    t.classList.toggle('selected', t.dataset.tab === scoreboardTab);
-  }
-  scoreboardList.innerHTML = '';
-  const list = getScores(scoreboardTab).slice(0, 5);
-  if (list.length === 0) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'まだ記録なし — 一番乗りに！';
-    scoreboardList.appendChild(li);
-    return;
-  }
-  for (let i = 0; i < list.length; i++) {
-    const r = list[i];
-    const li = document.createElement('li');
-    if (highlightRecord && r.date === highlightRecord.date && r.score === highlightRecord.score) {
-      li.className = 'you';
-    }
-    li.innerHTML = `
-      <span class="score-rank">${i + 1}</span>
-      <span><b>${r.score}</b> <span class="score-meta">pt</span></span>
-      <span class="score-kills">${r.kills} kills</span>
-      <span class="score-meta">${formatSurvivedMs(r.survivedMs)}</span>
-    `;
-    scoreboardList.appendChild(li);
-  }
-}
-
-function bindScoreboardTabs() {
-  for (const tab of scoreboardTabs) {
-    tab.addEventListener('click', () => {
-      scoreboardTab = tab.dataset.tab;
-      for (const t of scoreboardTabs) t.classList.toggle('selected', t === tab);
-      const list = getScores(scoreboardTab).slice(0, 5);
-      scoreboardList.innerHTML = '';
-      if (list.length === 0) {
-        const li = document.createElement('li');
-        li.className = 'empty';
-        li.textContent = 'まだ記録なし';
-        scoreboardList.appendChild(li);
-        return;
-      }
-      for (let i = 0; i < list.length; i++) {
-        const r = list[i];
-        const li = document.createElement('li');
-        li.innerHTML = `
-          <span class="score-rank">${i + 1}</span>
-          <span><b>${r.score}</b> <span class="score-meta">pt</span></span>
-          <span class="score-kills">${r.kills} kills</span>
-          <span class="score-meta">${formatSurvivedMs(r.survivedMs)}</span>
-        `;
-        scoreboardList.appendChild(li);
-      }
-    });
-  }
-}
-
-function renderGameoverScoreboard(mode, highlightRecord) {
-  gameoverScoreList.innerHTML = '';
-  const list = getScores(mode).slice(0, 5);
-  if (list.length === 0) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = '記録なし';
-    gameoverScoreList.appendChild(li);
-    return;
-  }
-  for (let i = 0; i < list.length; i++) {
-    const r = list[i];
-    const li = document.createElement('li');
-    if (highlightRecord && r.date === highlightRecord.date && r.score === highlightRecord.score) {
-      li.className = 'you';
-    }
-    li.innerHTML = `
-      <span class="score-rank">${i + 1}</span>
-      <span><b>${r.score}</b> <span class="score-meta">pt</span></span>
-      <span class="score-kills">${r.kills} kills</span>
-      <span class="score-meta">${formatSurvivedMs(r.survivedMs)}</span>
-    `;
-    gameoverScoreList.appendChild(li);
-  }
-}
-
-const ABILITY_INFO = {
-  flame_colonel:  { label: 'FLAME',   desc: '指パッチン → 火球' },
-  pink_alchemist: { label: 'BOLT',    desc: '開いた掌 → 魔法弾連射' },
-  martial_artist: { label: 'STAND',   desc: 'こぶしを突き出す → スタンドの連打（近距離）' },
-  sword_kirito:   { label: 'SLASH',   desc: '剣を振り下ろすと斬撃が飛ぶ' },
-  shadow_user:    { label: 'SHIKI',   desc: '手印で式神召喚（玉犬/鵺/蝦蟇）/ こぶしで近接' }
-};
-
-const DIFFICULTY = {
-  flame_colonel:  { spawnInterval: 1.85, maxConcurrent: 0.55 },
-  pink_alchemist: { spawnInterval: 0.85, maxConcurrent: 1.10 },
-  martial_artist: { spawnInterval: 1.05, maxConcurrent: 0.90 },
-  sword_kirito:   { spawnInterval: 1.00, maxConcurrent: 1.00 },
-  shadow_user:    { spawnInterval: 1.00, maxConcurrent: 1.05 }
-};
-
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-
-const scene = createScene();
-const camera = createCamera();
-scene.add(camera);
-
-const gunView = new CharacterViewModel(camera);
-gunView.setVisible(true);
-const effects = new Effects(scene);
-
-const audio = new AudioBus();
-const handTracker = new HandTracker();
-const poseClassifier = new PoseClassifier();
-const calibration = new Calibration();
-const gameState = new GameState();
-const weaponSys = new WeaponSystem(audio, gunView);
-const zombieSpawner = new ZombieSpawner(scene, camera);
-const hud = new HUD();
-const reticle = new Reticle();
-const handOverlay = new HandStatusOverlay(video, selectedCharacter);
-const raycaster = new THREE.Raycaster();
-const playerPos = new THREE.Vector3(0, CONFIG.PLAYER.EYE_HEIGHT, 0);
-const abilitySystem = new AbilitySystem({ audio, effects, gunView, camera, raycaster });
-const ultimateSystem = new UltimateSystem({ effects, camera, audio });
-const shikigamiManager = new ShikigamiManager(scene, effects);
-abilitySystem.setCharacters(effectiveCharacters());
-gunView.setCharacters(effectiveCharacters());
-abilitySystem.onFire = (kind, slot /*, pose */) => {
-  reticle.flash();
-  handOverlay.notifySnapFired();
-  gunView.triggerFire?.(kind, slot);
-};
-
-window.addEventListener('resize', () => handleResize(camera, renderer));
-
-const CALIB_STEPS = [
-  {
-    name: 'extended',
-    title: 'キャリブレーション 1/2',
-    instruction: '手を開いた状態（パーの形）で正面にかざしてください'
-  },
-  {
-    name: 'flexed',
-    title: 'キャリブレーション 2/2',
-    instruction: '親指と中指を軽くくっつけた「指パッチン直前」のポーズをキープ'
-  }
-];
-
-let currentCalibStepIdx = 0;
-let bootMode = 'idle';
-
-// Front-loaded camera/mic permission + MediaPipe load. Kicked off as soon as the
-// title screen is shown so both permission prompts appear at display time and
-// everything is ready by the time the player presses Start (no tempo break).
-let bootPromise = null;
-
-async function prewarm() {
-  const videoConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' };
-  let stream;
-  try {
-    // Request camera + microphone together so both permission prompts appear up
-    // front. The mic is only needed for the ultimate's voice chanting (Web
-    // Speech API), which opens its own capture later — so we just front-load the
-    // permission here and release the audio track immediately.
-    stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
-  } catch (e) {
-    // Mic denied/unavailable — fall back to camera only so the game still runs
-    // (voice chant degrades to the Space-key fallback).
-    stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
-  }
-  video.srcObject = stream;
-  await video.play();
-  // We don't consume the audio stream directly; stop it so the mic isn't held
-  // open until the player actually starts chanting.
-  for (const track of stream.getAudioTracks()) track.stop();
-
-  await handTracker.init(video);
-
-  // Optional rigged enemy monsters (public/models/monsters/). Non-fatal: if
-  // absent/failed, zombies fall back to the procedural mesh.
-  await preloadZombieModel().catch(() => {});
-
-  // Optional Nature-asset background (public/models/nature/). Non-fatal: if it
-  // fails, the procedural props stay.
-  await loadNatureMap(scene).catch(() => {});
-
-  // Shikigami models for the 式神使い (public/models/shikigami/). Non-fatal.
-  await preloadShikigami().catch(() => {});
-}
-
-function startPrewarm() {
-  if (!bootPromise) {
-    bootPromise = prewarm().catch((e) => {
-      // Reset so a later Start press can retry the whole flow.
-      bootPromise = null;
-      throw e;
-    });
-  }
-  return bootPromise;
-}
-
-async function startApp() {
-  startOverlay.style.display = 'none';
-  // AudioContext must be unlocked from the user gesture (the Start click).
-  audio.unlock();
-
-  hud.showBanner('読み込み中...', 5000);
-  try {
-    // Resolves instantly if the title-screen prewarm already finished.
-    await startPrewarm();
-  } catch (e) {
-    alert('カメラ／マイクの許可が必要です: ' + e.message);
-    startOverlay.style.display = 'flex';
-    return;
-  }
-  hud.showBanner('', 0);
-
-  // Snap detection is calibration-free; skip the calibration flow entirely.
-  // (The Calibration / GunViewModel code is kept for the legacy gun mode.)
-  enterPlay();
-}
-
-async function startGestureDebug() {
-  startOverlay.style.display = 'none';
-  audio.unlock();
-  hud.showBanner('読み込み中...', 5000);
-  try {
-    await startPrewarm();
-  } catch (e) {
-    alert('カメラの許可が必要です: ' + e.message);
-    startOverlay.style.display = 'flex';
-    return;
-  }
-  hud.showBanner('', 0);
-  // Reset systems; force the ultimate to always be ready so gestures can be
-  // tested without killing enemies. No spawner / no damage in this mode.
-  poseClassifier.reset();
-  abilitySystem.reset();
-  ultimateSystem.reset();
-  ultimateSystem.debugAlwaysReady = true;
-  shikigamiManager.reset();
-  const eff = effectiveCharacters();
-  abilitySystem.setCharacters(eff);
-  gunView.setCharacters(eff);
-  gameState.setState(STATE.BOOTING);
-  gestureDebug = true;
-  gestureDebugOverlay.style.display = 'flex';
-}
-
-function exitGestureDebug() {
-  gestureDebug = false;
-  ultimateSystem.debugAlwaysReady = false;
-  ultimateSystem.abort();
-  shikigamiManager.reset();
-  gestureDebugOverlay.style.display = 'none';
-  startOverlay.style.display = 'flex';
-  renderScoreboard();
-}
-
-function startCalibration() {
-  calibration.reset();
-  currentCalibStepIdx = 0;
-  gameState.setState(STATE.CALIBRATING);
-  calibOverlay.style.display = 'flex';
-  enterCalibrationStep(0);
-}
-
-function enterCalibrationStep(idx) {
-  if (idx >= CALIB_STEPS.length) {
-    finishCalibration();
-    return;
-  }
-  currentCalibStepIdx = idx;
-  const step = CALIB_STEPS[idx];
-  calibTitle.textContent = step.title;
-  calibInstruction.textContent = step.instruction;
-  calibStep.textContent = `Step ${idx + 1} / ${CALIB_STEPS.length}`;
-  calibProgressBar.style.width = '0%';
-  calibStatus.textContent = '手をかざしてください...';
-  calibration.startStep(step.name);
-  calibSkipBtn.style.display = 'inline-block';
-}
-
-function finishCalibration() {
-  const profile = calibration.buildProfile();
-  poseClassifier.setProfile(profile);
-  calibOverlay.style.display = 'none';
-  hud.showBanner('校正完了！', 1500);
-  enterPlay();
-}
-
-function updateAbilityHint() {
-  const eff = effectiveCharacters();
-  const lInfo = ABILITY_INFO[eff.left] || ABILITY_INFO.flame_colonel;
-  const rInfo = ABILITY_INFO[eff.right] || ABILITY_INFO.flame_colonel;
-  if (handMode === 'same' || eff.left === eff.right) {
-    hud.setAbility(rInfo.label);
-  } else {
-    hud.setAbility(`${lInfo.label} / ${rInfo.label}`);
-  }
-}
-
-function combinedDifficulty() {
-  const eff = effectiveCharacters();
-  const dl = DIFFICULTY[eff.left] || { spawnInterval: 1, maxConcurrent: 1 };
-  const dr = DIFFICULTY[eff.right] || { spawnInterval: 1, maxConcurrent: 1 };
-  if (handMode === 'same' || eff.left === eff.right) {
-    return dr;
-  }
-  // Dual: average the multipliers (combined firepower / threat).
-  return {
-    spawnInterval: (dl.spawnInterval + dr.spawnInterval) / 2,
-    maxConcurrent: (dl.maxConcurrent + dr.maxConcurrent) / 2
-  };
-}
-
-function enterPlay() {
-  poseClassifier.reset();
-  zombieSpawner.reset();
-  zombieSpawner.setDifficultyMultipliers(combinedDifficulty());
-  const eff = effectiveCharacters();
-  abilitySystem.setCharacters(eff);
-  abilitySystem.reset();
-  ultimateSystem.reset();
-  shikigamiManager.reset();
-  gunView.setCharacters(eff);
-  gameState.setMode(selectedMode);
-  gameState.startGame(performance.now());
-  zombieSpawner.start(performance.now());
-  if (modeBadge) {
-    modeBadge.textContent = gameState.isEndless() ? 'ENDLESS' : 'TIMED 3:00';
-  }
-  updateAbilityHint();
-  const lInfo = ABILITY_INFO[eff.left] || ABILITY_INFO.flame_colonel;
-  const rInfo = ABILITY_INFO[eff.right] || ABILITY_INFO.flame_colonel;
-  if (handMode === 'same' || eff.left === eff.right) {
-    hud.showBanner(`${rInfo.label} — ${rInfo.desc}`, 2400);
-  } else {
-    hud.showBanner(`L:${lInfo.label} / R:${rInfo.label}`, 2400);
-  }
-}
-
-function showGameOver(nowMs, victory = false) {
-  ultimateSystem.abort();
-  shikigamiManager.reset();
-  gameoverTitle.textContent = victory ? 'MISSION COMPLETE' : 'GAME OVER';
-  gameoverTitle.classList.toggle('gameover-victory', victory);
-  const survivedMs = gameState.survivedMs(nowMs);
-  finalTime.textContent = gameState.formatSurvived(nowMs);
-  finalKills.textContent = gameState.kills;
-
-  const submitMode = gameState.isEndless() ? 'endless' : 'timed';
-  const eff = effectiveCharacters();
-  const submitChar = (handMode === 'same' || eff.left === eff.right)
-    ? eff.right
-    : `${eff.left}+${eff.right}`;
-  const submission = submitScore({
-    kills: gameState.kills,
-    survivedMs,
-    mode: submitMode,
-    character: submitChar,
-    cleared: victory
-  });
-  finalScore.textContent = submission.record.score;
-
-  if (gameoverCause) {
-    if (victory) {
-      gameoverCause.textContent = '原因: 制限時間を生き延びた！';
-    } else if (gameState.isEndless()) {
-      gameoverCause.textContent = '原因: HP 0 — ゾンビに囲まれた';
-    } else {
-      gameoverCause.textContent = '原因: HP 0 — 時間内に倒れた';
-    }
-  }
-
-  if (gameoverRank) {
-    gameoverRank.classList.toggle('new-best', !!submission.isNewBest);
-    if (submission.isNewBest) {
-      gameoverRank.textContent = `🔥 NEW HIGH SCORE — #1`;
-    } else if (submission.inTop) {
-      gameoverRank.textContent = `ランクイン！ #${submission.rank}`;
-    } else {
-      gameoverRank.textContent = `ランク外（トップ10入りならず）`;
-    }
-  }
-
-  renderGameoverScoreboard(submitMode, submission.record);
-  gameoverOverlay.style.display = 'flex';
-  audio.play(victory ? 'weaponSwap' : 'gameOver');
-}
-
-function restart() {
-  gameoverOverlay.style.display = 'none';
-  enterPlay();
-}
-
-function backToTitle() {
-  ultimateSystem.abort();
-  gameoverOverlay.style.display = 'none';
-  startOverlay.style.display = 'flex';
-  gameState.setState(STATE.BOOTING);
-  renderScoreboard();
-}
-
-startBtn.addEventListener('click', () => {
-  bootMode = 'fresh';
-  startApp();
-});
-
-recalibrateBtn.addEventListener('click', () => {
-  Calibration.clearStoredProfile();
-  bootMode = 'recalibrate';
-  startApp();
-});
-
-if (gestureDebugBtn) gestureDebugBtn.addEventListener('click', startGestureDebug);
-if (gestureDebugExit) gestureDebugExit.addEventListener('click', exitGestureDebug);
-
-calibSkipBtn.addEventListener('click', () => {
-  calibration.finishStep();
-  enterCalibrationStep(currentCalibStepIdx + 1);
-});
-
-// Space advances the current chant verse — fallback when voice recognition is
-// unavailable or struggles with the archaic incantation.
-window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' || e.key === ' ') {
-    if (gameState.state === STATE.PLAYING) {
-      ultimateSystem.fallbackAdvance();
-      e.preventDefault();
-    }
-  }
-});
-
-restartBtn.addEventListener('click', restart);
-
-if (backToTitleBtn) {
-  backToTitleBtn.addEventListener('click', backToTitle);
-}
-
-if (scoresClearBtn) {
-  scoresClearBtn.addEventListener('click', () => {
-    if (confirm('ハイスコアをすべて消去しますか？')) {
-      clearScores();
-      renderScoreboard();
-    }
-  });
-}
-
-function updateGestureReadout(pose) {
-  if (!gestureDebugReadout) return;
-  const b = (v) => (v ? '✅' : '・');
-  const n = (v) => (v ?? 0).toFixed(2);
-  const L = pose.left || {};
-  const R = pose.right || {};
-  gestureDebugReadout.textContent =
-`GESTURE DEBUG  (敵なし)
-検出: ${b(pose.present)}   手の数: ${pose.handCount ?? 0}
-raw: ${pose.rawHands || '-'}
-
-── 両手 ──
-合掌 PUSH : ${b(pose.twoHandPush)}
-召喚 SUMMON: ${b(pose.summonPose)}   palmUp  L:${n(L.palmUp)}  R:${n(R.palmUp)}
-
-── 手印 ──
-玉犬 GYOKU : ${b(pose.gyokuken)}
-鵺   NUE   : ${b(pose.nue)}
-蝦蟇 GAMA  : ${b(pose.gama)}
-${pose.signDebug || ''}
-
-       　 L    R
-grip(グー): ${b(L.gripPose)}    ${b(R.gripPose)}
-palm(パー): ${b(L.openPalm)}    ${b(R.openPalm)}
-point     : ${b(L.pointingIndex)}    ${b(R.pointingIndex)}
-指さしcam : ${b(L.pointAtCamera)}    ${b(R.pointAtCamera)}
-snap(溜め): ${b(L.snapPrimed)}    ${b(R.snapPrimed)}`;
-}
-
-let lastFrame = performance.now();
-
-function loop(now) {
-  const dt = Math.min(0.05, (now - lastFrame) / 1000);
-  lastFrame = now;
-
-  const result = handTracker.detect(now);
-
-  if (gestureDebug) {
-    const pose = poseClassifier.classify(result, now);
-    if (pose.aimNDC) reticle.setNDC(pose.aimNDC);
-    const handPosed = pose.snapPrimed || pose.openPalm || pose.pointingIndex ||
-      pose.pistolPose || pose.gripPose || pose.twoHandPush || pose.summonPose || pose.pointAtCamera;
-    handOverlay.setSnapPrimed(handPosed);
-    handOverlay.draw(result);
-    gunView.setSnapPrimed?.(pose.left?.snapPrimed, 'left');
-    gunView.setSnapPrimed?.(pose.right?.snapPrimed, 'right');
-    // Run abilities + ultimate against an empty field so effects show but no
-    // enemies spawn and no damage is taken.
-    abilitySystem.update(pose, now, dt, { zombies: [], gameState, shikigami: shikigamiManager });
-    shikigamiManager.update(dt, now, [], playerPos, gameState);
-    ultimateSystem.update(pose, now, { zombies: [], gameState, characters: effectiveCharacters(), shikigami: shikigamiManager });
-    ultimateSystem.updateTimeStopUI(now, gameState);
-    updateGestureReadout(pose);
-  } else if (gameState.state === STATE.CALIBRATING) {
-    handOverlay.setSnapPrimed(false);
-    handOverlay.draw(result);
-    const status = calibration.feedFrame(result);
-    calibProgressBar.style.width = `${(status.progress || 0) * 100}%`;
-    calibStatus.textContent = status.status;
-    if (status.done) {
-      calibration.finishStep();
-      setTimeout(() => enterCalibrationStep(currentCalibStepIdx + 1), 250);
-    }
-  } else if (gameState.state === STATE.PLAYING) {
-    const pose = poseClassifier.classify(result, now);
-    if (pose.aimNDC) reticle.setNDC(pose.aimNDC);
-
-    const handPosed = pose.snapPrimed || pose.openPalm || pose.pointingIndex || pose.pistolPose || pose.gripPose || pose.twoHandPush;
-    handOverlay.setSnapPrimed(handPosed);
-    handOverlay.draw(result);
-    gunView.setSnapPrimed?.(pose.left?.snapPrimed, 'left');
-    gunView.setSnapPrimed?.(pose.right?.snapPrimed, 'right');
-
-    abilitySystem.update(pose, now, dt, { zombies: zombieSpawner.zombies, gameState, shikigami: shikigamiManager });
-
-    shikigamiManager.update(dt, now, zombieSpawner.zombies, playerPos, gameState);
-
-    ultimateSystem.update(pose, now, {
-      zombies: zombieSpawner.zombies,
-      gameState,
-      characters: effectiveCharacters(),
-      shikigami: shikigamiManager
-    });
-    ultimateSystem.updateTimeStopUI(now, gameState);
-
-    zombieSpawner.update(dt, now, playerPos, gameState, audio, shikigamiManager);
-
-    gameState.checkTimeLimit(now);
-
-    if (gameState.state === STATE.DEAD) {
-      showGameOver(now, false);
-    } else if (gameState.state === STATE.CLEARED) {
-      showGameOver(now, true);
-    } else if (gameState.hp < gameState.maxHp && now - gameState.lastDamageTimeMs < 50) {
-      hud.flashDamage();
-      audio.play('playerHurt');
-    }
-
-    if (damageVignette) {
-      const sinceDmg = now - gameState.lastDamageTimeMs;
-      damageVignette.classList.toggle('hit', sinceDmg < 120);
-      damageVignette.classList.toggle('sustained', sinceDmg < 600 && gameState.hp < gameState.maxHp * 0.4);
-    }
-
-    hud.update(gameState, abilitySystem, now, pose);
-  } else if (gameState.state === STATE.DEAD || gameState.state === STATE.CLEARED) {
-    handOverlay.setSnapPrimed(false);
-    handOverlay.draw(result);
-    hud.update(gameState, abilitySystem, now, null);
-  } else {
-    handOverlay.setSnapPrimed(false);
-    handOverlay.draw(result);
-  }
-
-  effects.update(dt, { zombies: zombieSpawner.zombies, camera });
-  gunView.update(dt);
-  renderer.render(scene, camera);
-
-  // Drive the start-screen motion demo whenever the start overlay is visible.
-  if (handDemo && startOverlay && startOverlay.style.display !== 'none') {
-    handDemo.step();
-  }
-
-  requestAnimationFrame(loop);
-}
-
-requestAnimationFrame((t) => {
-  lastFrame = t;
-  requestAnimationFrame(loop);
-});
-
-buildCharacterCards();
-bindHandModeCards();
-bindModeCards();
-bindScoreboardTabs();
-renderScoreboard();
-handDemo?.setCharacter(handMode === 'same' ? selectedCharacter : selectedRight);
-handDemo?.step();
-
-// Title screen is up — front-load camera/mic permission + MediaPipe now so the
-// player grants both before pressing Start and the game starts instantly.
-// (Errors here are non-fatal; Start retries and surfaces any problem then.)
-startPrewarm().catch(() => {});
+boot().catch((e) => { console.error(e); $('#load span').textContent = '読み込めませんでした。通信を確かめて、ページを開き直してください。'; });

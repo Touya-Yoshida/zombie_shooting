@@ -2,159 +2,92 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hand-Tracking Zombie Shooter</title>
-    <link rel="stylesheet" href="/src/style.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="カメラに映した自分の手で屍を祓う、三分間のブラウザゲーム。" />
+    <meta name="theme-color" content="#0b0b0e" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>屍祓 — 夜明けまで、三分。</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0b0e'/%3E%3Cpath d='M5 9h22M8 14h16M11 9v17M21 9v17' stroke='%23e0473a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
   </head>
-  <body>
-    <video id="video" autoplay muted playsinline></video>
-    <canvas id="three"></canvas>
-    <div id="hud">
-      <div id="damage-vignette"></div>
-      <div id="reticle"></div>
-      <div id="hand-overlay">
-        <canvas id="hand-canvas" width="200" height="240"></canvas>
-        <div id="hand-status">未検出</div>
-      </div>
-      <div id="hud-top">
-        <div id="weapon-label">FLAME</div>
-        <div id="score-display">
-          <div id="time-survived">00:00</div>
-          <div id="kills">Kills: 0</div>
-        </div>
-      </div>
-      <div id="mode-badge">TIMED</div>
-      <div id="hud-bottom">
-        <div id="hp-container">
-          <div id="hp-bar"></div>
-          <div id="hp-text">100 / 100</div>
-        </div>
-        <div id="ammo-display">
-          <div id="ammo-current">∞</div>
-          <div id="ammo-divider">/</div>
-          <div id="ammo-max">∞</div>
-        </div>
-      </div>
-      <div id="banner"></div>
+  <body data-s="load">
+    <canvas id="three" aria-label="ゲーム画面"></canvas>
+    <canvas id="over" aria-hidden="true"></canvas>
+
+    <div id="hud" hidden>
+      <div id="score-box"><div id="score">0</div><div id="combo"><b></b>連<span></span></div></div>
+      <div id="night"><i></i><span id="clock">03:00</span></div>
+      <div id="boss" hidden><span>山門の主</span><i></i></div>
+      <div id="hp"><span>命</span><i></i><b>100</b></div>
+      <button id="ult" type="button"><i></i><div><span>奥義</span><b></b></div></button>
+      <canvas id="avatar" width="380" height="300" aria-hidden="true"></canvas>
+      <div id="call" role="status"></div>
+      <div id="banner" role="status"></div>
+      <div id="cast" aria-hidden="true"></div>
+      <div id="verse" hidden><small></small><b></b><i></i><u></u><em></em></div>
+      <div id="signs" hidden><button type="button" data-k="dog"><b>犬</b><kbd>1</kbd></button><button type="button" data-k="bird"><b>鵺</b><kbd>2</kbd></button><button type="button" data-k="toad"><b>蝦</b><kbd>3</kbd></button></div>
+      <button id="pause-btn" type="button" aria-label="一時停止">休む</button>
     </div>
+    <div id="advice" role="status" hidden></div>
+    <div id="cam"><video id="video" autoplay muted playsinline></video><canvas id="bones" width="320" height="240"></canvas></div>
 
-    <div id="start-overlay">
-      <div class="overlay-card start-card">
-        <h1>FLAME ALCHEMIST SURVIVAL</h1>
-        <p>カメラに手を映し、<b>指パッチン</b>で炎を放ってゾンビを焼き尽くせ。</p>
+    <section class="screen" id="load"><div id="load-in"><b>屍祓</b><i></i><span>参道に灯をともしています</span></div></section>
 
-        <div class="select-section">
-          <div class="select-label">ハンドモード</div>
-          <div id="hand-mode-select">
-            <button type="button" class="hand-mode-card selected" data-handmode="same">
-              <div class="mode-name">両手同じキャラ</div>
-              <div class="mode-desc">どちらの手でも発動</div>
-            </button>
-            <button type="button" class="hand-mode-card" data-handmode="dual">
-              <div class="mode-name">左右別キャラ</div>
-              <div class="mode-desc">二刀流 — 手ごとに技</div>
-            </button>
-          </div>
+    <section class="screen" id="title" hidden>
+      <header><h1>屍祓</h1><p class="ruby">しかばねばらい</p><p class="lead">夜明けまで、三分。</p></header>
+      <div class="pick">
+        <div class="who"><b id="who-name"></b><span id="who-role"></span><p id="who-move"></p><p id="who-tip"></p></div>
+        <div class="hands">
+          <fieldset id="pick-left"><legend>左手</legend></fieldset>
+          <fieldset id="pick-right"><legend>右手</legend></fieldset>
+          <label class="same"><input type="checkbox" id="same" checked /> 両手をそろえる</label>
         </div>
-
-        <div class="select-section">
-          <div class="select-label" id="char-select-label">キャラクターを選択</div>
-          <div id="character-select"></div>
-          <div id="dual-character-select" style="display:none">
-            <div class="dual-row">
-              <div class="dual-label">左手</div>
-              <div class="char-grid" id="character-select-left"></div>
-            </div>
-            <div class="dual-row">
-              <div class="dual-label">右手</div>
-              <div class="char-grid" id="character-select-right"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="select-section">
-          <div class="select-label">モーション実演</div>
-          <div id="hand-demo-wrap">
-            <canvas id="hand-demo" width="360" height="260"></canvas>
-          </div>
-        </div>
-
-        <div class="select-section">
-          <div class="select-label">ゲームモード</div>
-          <div id="mode-select">
-            <button type="button" class="mode-card selected" data-mode="timed">
-              <div class="mode-name">時間制限</div>
-              <div class="mode-desc">3分間生き延びろ</div>
-            </button>
-            <button type="button" class="mode-card" data-mode="endless">
-              <div class="mode-name">無制限</div>
-              <div class="mode-desc">死ぬまで耐えろ</div>
-            </button>
-          </div>
-        </div>
-
-        <ul class="how-to">
-          <li>親指と中指を近づける → <b>炎チャージ</b></li>
-          <li>指を弾く（パッチン）→ <b>火球を発射</b></li>
-          <li>手を画面外に出す → <b>クールダウン</b></li>
-          <li>3体倒す → <b>必殺技チャージ完了</b>（キャラごとに発動方法が異なる）</li>
-          <li><b>魔法使い</b>: 両手を合わせる（合掌）→ 呪文「黒棺」を詠唱して発動<br><span style="opacity:.7">※音声認識はChrome/Edge推奨。うまく進まない時は[スペース]で送り</span></li>
-          <li><b>幽波紋使い</b>: 人差し指を立てる → <b>ザ・ワールド</b>（9秒間 敵停止＆無敵）</li>
-        </ul>
-
-        <div class="select-section">
-          <div class="select-label">ハイスコア</div>
-          <div id="scoreboard">
-            <div class="scoreboard-tabs">
-              <button type="button" class="scoreboard-tab selected" data-tab="timed">時間制限</button>
-              <button type="button" class="scoreboard-tab" data-tab="endless">無制限</button>
-            </div>
-            <ol id="scoreboard-list"></ol>
-            <button type="button" id="scores-clear-btn">記録を消去</button>
-          </div>
-        </div>
-
-        <button id="start-btn">スタート（カメラ許可）</button>
-        <button id="recalibrate-btn" style="display:none">再キャリブレーション</button>
-        <button type="button" id="gesture-debug-btn">🖐️ ジェスチャーデバッグ（敵なし）</button>
       </div>
-    </div>
-
-    <div id="gesture-debug" style="display:none">
-      <div id="gesture-debug-readout"></div>
-      <button type="button" id="gesture-debug-exit">タイトルへ戻る</button>
-    </div>
-
-    <div id="calibration-overlay" style="display:none">
-      <div class="overlay-card">
-        <h2 id="calib-title">キャリブレーション</h2>
-        <p id="calib-instruction">準備中...</p>
-        <div id="calib-step">Step 1 / 3</div>
-        <div id="calib-progress"><div id="calib-progress-bar"></div></div>
-        <div id="calib-status">手をかざしてください</div>
-        <button id="calib-skip-btn">このステップをスキップ</button>
-      </div>
-    </div>
-
-    <div id="gameover-overlay" style="display:none">
-      <div class="overlay-card">
-        <h1 id="gameover-title">GAME OVER</h1>
-        <div id="gameover-cause"></div>
-        <div id="gameover-stats">
-          <div>生存時間: <span id="final-time">--</span></div>
-          <div>キル数: <span id="final-kills">--</span></div>
-          <div>スコア: <span id="final-score">--</span></div>
+      <div class="go">
+        <div class="seg" role="radiogroup" aria-label="遊び方">
+          <label><input type="radio" name="mode" value="timed" checked /><span>三分</span></label>
+          <label><input type="radio" name="mode" value="endless" /><span>明けない夜</span></label>
         </div>
-        <div id="gameover-rank"></div>
-        <div id="gameover-scoreboard">
-          <div class="select-label">トップ5</div>
-          <ol id="gameover-scoreboard-list"></ol>
-        </div>
-        <button id="restart-btn">もう一度</button>
-        <button type="button" id="back-to-title-btn">タイトルへ</button>
+        <button id="start" class="main" type="button" data-focus>カメラで始める</button>
+        <button id="mouse" type="button">マウスで遊ぶ</button>
+        <nav><button id="to-dojo" type="button">稽古場</button><button id="to-scores" type="button">記録</button><button id="to-set" type="button">設定</button></nav>
       </div>
-    </div>
+    </section>
 
+    <section class="screen veil" id="prep" hidden>
+      <div class="card"><h2 id="prep-h">カメラを使います</h2><p id="prep-p"></p><div class="bar"><i></i></div><div class="row"><button id="prep-mouse" type="button">マウスで遊ぶ</button><button id="prep-back" type="button" data-focus>戻る</button></div></div>
+    </section>
+
+    <div id="dojo" hidden><small></small><h2></h2><p></p><div class="dots"></div><div class="row"><button id="dojo-skip" type="button">この稽古を飛ばす</button><button id="dojo-end" type="button">本番へ</button></div></div>
+
+    <section class="screen veil" id="pause" hidden>
+      <div class="card"><h2>ひと休み</h2><p>息を整えたら、続けましょう。</p><div class="row"><button id="pause-title" type="button">題字へ</button><button id="pause-set" type="button">設定</button><button id="resume" class="main" type="button" data-focus>続ける</button></div></div>
+    </section>
+
+    <section class="screen" id="result" hidden>
+      <div class="left"><h1></h1><p class="hint"></p></div>
+      <div class="right"><div class="top"><span class="rank"></span><div><b class="pts"></b><span class="new">自己最高</span></div></div><dl></dl><div class="row"><button id="res-title" type="button">題字へ</button><button id="again" class="main" type="button" data-focus>もう一夜</button></div></div>
+    </section>
+
+    <section class="screen veil" id="scores" hidden>
+      <div class="card wide"><h2>記録</h2><div class="seg" role="radiogroup" aria-label="記録の種類"><label><input type="radio" name="tab" value="timed" checked /><span>三分</span></label><label><input type="radio" name="tab" value="endless" /><span>明けない夜</span></label></div><ol></ol><p>まだ記録がありません。最初の一夜を越えましょう。</p><div class="row"><button id="scores-back" type="button" data-focus>戻る</button></div></div>
+    </section>
+
+    <section class="screen veil" id="set" hidden>
+      <div class="card wide"><h2>設定</h2>
+        <label class="ln"><span>音量</span><input id="s-vol" type="range" min="0" max="1" step=".05" /></label>
+        <label class="ln"><span>手の動きの速さ</span><input id="s-sens" type="range" min=".7" max="1.6" step=".05" /></label>
+        <label class="ln"><span>狙いの助け</span><input id="s-assist" type="range" min="0" max="1.6" step=".1" /></label>
+        <label class="ln"><span>画質</span><select id="s-q"><option value="auto">自動</option><option value="2">高い</option><option value="1">ふつう</option><option value="0">軽い</option></select></label>
+        <label class="ln"><span>揺れと閃光を抑える</span><input id="s-calm" type="checkbox" /></label>
+        <label class="ln"><span>分身を映す</span><input id="s-av" type="checkbox" /></label>
+        <label class="ln"><span>手の読み取りを表示</span><input id="s-debug" type="checkbox" /></label>
+        <div class="row"><button id="set-back" type="button" data-focus>戻る</button></div>
+      </div>
+    </section>
+    <pre id="debug" hidden></pre>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

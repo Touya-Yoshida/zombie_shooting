@@ -1,0 +1,17 @@
+{
+ "name": "屍祓 — 夜明けまで、三分。",
+ "short_name": "屍祓",
+ "start_url": ".",
+ "scope": ".",
+ "display": "fullscreen",
+ "background_color": "#0b0b0e",
+ "theme_color": "#0b0b0e",
+ "icons": [
+  {
+   "src": "icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml",
+   "purpose": "any"
+  }
+ ]
+}

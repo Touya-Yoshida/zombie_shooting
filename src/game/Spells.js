@@ -1,21 +1,13 @@
-// Per-character ultimate definitions. Each character's ultimate has a `kind`
-// that decides how it is triggered and what it does:
-//
-//   'chant'    — voice-chanted incantation (verse by verse) → forward-cone AoE.
-//                Only the mage (pink_alchemist) uses this. Spell: 黒棺.
-//   'timestop' — pose-triggered (point index finger) → freezes every enemy for
-//                a few seconds and makes the player invulnerable. The 幽波紋使い
-//                (Stand user): スタープラチナ・ザ・ワールド.
-//   'none'     — no ultimate yet (room for future Domain-Expansion-style moves).
-//
-// The chant *system* (SpeechChant / ChantOverlay) is shared; only this data and
-// the UltimateSystem's per-kind branch differ.
-
+// 奥義の定義。型(startPose)で詠唱を始め、言葉を唱え切ると発動する。
+//   startPose  clap=合掌 / point=人差し指をカメラへ / summon=両手の拳
+//   effect     coffin / timestop / mahoraga / pillars / stars
+// 声が使えない時は、型を保つか Space で次の節へ進む。
 export const ULTIMATES = {
   // 魔法使い — 漆黒の檻で標的を封じ砕く禁断の鬼道（前方範囲AoE）
   pink_alchemist: {
     kind: 'chant',
     name: '破道の九十・黒棺',
+    startPose: 'clap',
     color: '#b06bff',
     effect: 'coffin',
     damage: 600,
@@ -40,10 +32,11 @@ export const ULTIMATES = {
   martial_artist: {
     kind: 'chant',
     name: 'スタープラチナ・ザ・ワールド',
+    short: 'ザ・ワールド',
     color: '#66e0c0',
     effect: 'timestop',
     startPose: 'point',   // 人差し指をカメラに向けて詠唱開始
-    durationMs: 9000,
+    durationMs: 7000,
     verses: [
       { text: 'スタープラチナ・ザ・ワールド', reading: 'すたーぷらちなざわーるど' }
     ]
@@ -53,18 +46,32 @@ export const ULTIMATES = {
   shadow_user: {
     kind: 'chant',
     name: '魔虚羅 — 布瑠部由良由良',
+    short: '魔虚羅',
     color: '#c0b0ff',
     effect: 'mahoraga',
     startPose: 'summon',   // 両手グー（上下）で詠唱開始
-    durationMs: 20000,
+    durationMs: 16000,
     verses: [
       { text: '布瑠部由良由良', reading: 'ふるべゆらゆら' }
     ]
   },
 
-  // 未実装（将来：領域展開など）
-  flame_colonel: { kind: 'none' },
-  sword_kirito: { kind: 'none' }
+  // 炎の大佐 — 地を走る火柱（オリジナル）
+  flame_colonel: {
+    kind: 'chant', name: '劫火・夜明けの柱', color: '#ff7a2a', effect: 'pillars', startPose: 'clap', damage: 420,
+    verses: [
+      { text: '灯せ　送り火', reading: 'ともせ おくりび' },
+      { text: '夜を焼いて　朝を呼べ', reading: 'よるをやいて あさをよべ' }
+    ]
+  },
+
+  // 剣士 — 流れる星の連なりで斬る（オリジナル）
+  sword_kirito: {
+    kind: 'chant', name: '星渡り・十六連', color: '#58c8ff', effect: 'stars', startPose: 'clap', damage: 160,
+    verses: [
+      { text: '星よ　刃に渡れ', reading: 'ほしよ やいばにわたれ' }
+    ]
+  }
 };
 
 export function getUltimate(characterId) {

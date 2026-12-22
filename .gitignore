@@ -10,3 +10,7 @@ dist/
 src/Ultimate Monsters/
 src/Ultimate Modular Women - April 2022/
 src/Ultimate Stylized Nature - May 2022/
+
+# tools/models の作業物
+__pycache__/
+*.pyc
