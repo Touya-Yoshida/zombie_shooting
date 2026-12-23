@@ -64,6 +64,7 @@ export class Audio {
       case 'dawn': { const D = this._dst({ g: 1, rev: 1 }); [146.8, 220, 293.7, 370, 440, 587.3, 740].forEach((f, i) => { s(D, { t: i * .16, f, a: .6, d: 4.4, g: .12, type: 'triangle' }); this.pluck(D, f * 2, .2 + i * .19, .16, 2.4); }); break; }
       case 'dead': { const D = this._dst({ g: 1.1, rev: .9 }); this.taiko(D, 0, 1.2, 44); s(D, { f: 116, f2: 48, a: .05, d: 2.4, g: .5, type: 'sawtooth', lp: 360 }); [146.8, 155.6, 138.6].forEach((f, i) => this.pluck(D, f, .5 + i * .6, .36, 2.6)); break; }
       case 'ui': { const D = this._dst({ g: .45, rev: .3 }); n(D, { f: 1900, d: .018, g: .7, q: 2 }); this.pluck(D, o.n ? 440 : 587.3, 0, .16, .5); break; }
+      case 'step': { const D = this._dst({ g: k ? .34 : .24, rev: .12 }); if (k) { s(D, { f: 150 * r, f2: 82, d: .09, g: .7 }); n(D, { f: 520, d: .04, g: .5, type: 'lowpass' }); } else { n(D, { f: 330 * r, f2: 120, d: .07, g: .9, type: 'lowpass' }); n(D, { t: .03, f: 2300 * r, d: .035, g: .12 }); } break; }
       case 'go': { const D = this._dst({ g: 1, rev: .7 }); this.taiko(D, 0, 1.2, 54); this.pluck(D, 293.7, 0, .4, 1.8); break; }
     }
   }

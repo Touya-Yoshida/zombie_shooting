@@ -140,7 +140,7 @@ def shade(P0, S, V, N, T, F, idx, B, blood, scale, deco):
             # 近くの部品だけに絞る(近・中・全部の三段)
             dq = np.empty(P0.shape[0])
             for q in range(P0.shape[0]): dq[q] = prim(P0[q],x,y,z)
-            P = P0[dq < .07*scale]; Pm = P0[dq < .16*scale]
+            P = P0[dq < .07*scale+P0[:,9]]; Pm = P0[dq < .16*scale+P0[:,9]]   # なじませ幅(k)より狭く絞ると、つなぎ目の色が狂う
             for _ in range(4):
                 d,_g = field(P,S,x,y,z,False,o); d = min(.02,max(-.02,d)); x-=n[0]*d; y-=n[1]*d; z-=n[2]*d
             _,g = field(P,S,x,y,z,True,o)

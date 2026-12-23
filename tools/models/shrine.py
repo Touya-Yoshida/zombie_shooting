@@ -50,10 +50,10 @@ class P:
         o=bpy.context.view_layer.objects.active; o.name=s.name; o.data.name=s.name; print(s.name,len(o.data.polygons)); return o
 def rough(bm,a,f,seed=0.):
     for v in bm.verts: v.co+=noise.noise_vector(v.co*f+Vector((seed,seed,seed)))*a
-def box(sx,sy,sz,at=(0,0,0),bev=.02,cuts=0,rot=None,a=0.,f=2.,seed=0.,taper=1.):
+def box(sx,sy,sz,at=(0,0,0),bev=.02,cuts=0,rot=None,a=0.,f=2.,seed=0.,taper=1.,seg=2):
     bm=bmesh.new(); bmesh.ops.create_cube(bm,size=1)
     for v in bm.verts: k=taper if v.co.z>0 else 1; v.co=Vector((v.co.x*sx*k,v.co.y*sy*k,v.co.z*sz))
-    if bev: bmesh.ops.bevel(bm,geom=bm.edges[:],offset=bev,segments=2,affect='EDGES',profile=.6)
+    if bev: bmesh.ops.bevel(bm,geom=bm.edges[:],offset=bev,segments=seg,affect='EDGES',profile=.6)
     if cuts: bmesh.ops.subdivide_edges(bm,edges=[e for e in bm.edges if e.calc_length()>.25],cuts=cuts,use_grid_fill=True)
     if a: rough(bm,a,f,seed)
     if rot: bmesh.ops.transform(bm,matrix=rot.to_4x4(),verts=bm.verts)
@@ -117,7 +117,7 @@ p=P('path'); y=-4.
 while y<4:
     h=R.uniform(.5,.78); x=-3.
     while x<3-.05:
-        w=min(R.uniform(.55,1.25),3-x); w=w if 3-x-w>.3 else 3-x; p.add(box(w-.028,h-.028,.22,(x+w/2,y+h/2,-.105+R.uniform(-.013,.013)),.018,1,rot=None,a=.008,f=3,seed=R.random()*9),'stone',(.175,.175,.18),(.075,.077,.087),2.2,.55,seed=R.random()*20); x+=w
+        w=min(R.uniform(.55,1.25),3-x); w=w if 3-x-w>.3 else 3-x; p.add(box(w-.028,h-.028,.22,(x+w/2,y+h/2,-.105+R.uniform(-.013,.013)),.018,1,rot=None,a=.008,f=3,seed=R.random()*9,seg=1),'stone',(.175,.175,.18),(.075,.077,.087),2.2,.55,seed=R.random()*20); x+=w
     y+=h
 for q in(-1,1):
     for i in range(6): p.add(box(.28,1.30,.40,(q*3.17,-3.34+i*1.335,-.08),.03,1,a=.014,f=3,seed=i+q),'stone',ST,ST2,2.2,.8,seed=i)
@@ -217,6 +217,55 @@ for i in range(5):
 for i in range(4):
     for j in range(24): bm.faces.new((g[i,j],g[i+1,j],g[i+1,j+1],g[i,j+1]))
 p.add(bm,'paper',(.50,.055,.040),(.24,.025,.022),1.6,0,.6,smooth=True); p.done()
+# --- 道中の部品: 朱の太鼓橋(長さ14m)、竹、地蔵、卒塔婆
+p=P('bridge'); L=14.; AH=1.10; az=lambda y:AH*(1-(2*y/L)**2); n=46
+for i in range(n):
+    y=-L/2+(i+.5)*L/n; p.add(box(5.5,L/n-.022,.13,(R.uniform(-.03,.03),y,az(y)-.07),.012,1,rot=Matrix.Rotation(math.atan(-8*AH*y/L**2),3,'X'),a=.006,f=3,seed=i),'wood',(.115,.070,.045),(.045,.028,.020),2.2,.12,seed=i)
+for q in(-1,1):
+    ys=[-L/2+j*L/16 for j in range(17)]
+    p.add(tube([(q*2.42,y,az(y)-.26) for y in ys],[.17]*17,8),'red',RED,RED2,1.4,smooth=True)
+    for h,r in((.52,.045),(.86,.062)): p.add(tube([(q*2.68,y,az(y)+h) for y in ys],[r]*17,8),'red',RED,RED2,1.8,smooth=True)
+    for j in range(9):
+        y=-L/2+.12+j*(L-.24)/8; b=j in(0,4,8); z=az(y); p.add(lathe([(.10 if b else .062,-.55),(.10 if b else .062,1.02 if b else .86)],12,(q*2.68,y,z)),'red',RED,RED2,1.8,smooth=True)
+        if b: p.add(lathe([(.125,1.0),(.13,1.05),(.085,1.09),(.082,1.13),(.13,1.20),(.125,1.29),(.05,1.39),(.0,1.46)],14,(q*2.68,y,z)),'roof',(.12,.10,.05),(.04,.045,.03),3,smooth=True)
+    for y in(-4.2,0,4.2): p.add(lathe([(.17,-3.2),(.16,az(y)-.2)],12,(q*2.3,y,0)),'red',RED,RED2,1.4,smooth=True)
+for y in(-4.2,0,4.2): p.add(box(5.4,.22,.26,(0,y,az(y)-.42),.02),'red',RED,RED2,1.4)
+p.done()
+def bamboo(name,seed,m):
+    r=random.Random(seed); p=P(name); bm2=bmesh.new()
+    for c in range(m):
+        a=r.random()*math.tau; rr=(c/m)**.6*1.25; x,y=math.cos(a)*rr,math.sin(a)*rr; H=r.uniform(8.5,12.5); R0=r.uniform(.045,.07); ln=r.uniform(.4,1.5); la=r.random()*math.tau; pts=[];rs=[]; K=9
+        for i in range(K+1):
+            t=i/K; o=ln*t**2.6
+            for e,f in((-.02,1.),(.0,1.16)) if 0<i<K else((0,1.),): pts.append((x+math.cos(la)*o,y+math.sin(la)*o,t*H+e)); rs.append(R0*(1-.8*t)*f)
+        p.add(tube(pts,rs,6),'leaf',(.115,.170,.060),(.055,.095,.040),1.2,0,.35,smooth=True,seed=c)
+        for i in range(46):
+            t=.36+.64*(i/46)**.8; o=ln*t**2.6; b=Vector((x+math.cos(la)*o,y+math.sin(la)*o,t*H)); a=i*2.4+r.random(); d=Vector((math.cos(a),math.sin(a),r.uniform(-.1,.5))); B=b+d*r.uniform(.25,1.05)*(1.15-t*.6)
+            for j in range(3):
+                an=a+r.uniform(-.9,.9); e=Vector((math.cos(an),math.sin(an),r.uniform(-1.1,-.15))).normalized(); s=e.cross(Vector((0,0,1))).normalized()*r.uniform(.016,.026); l=r.uniform(.20,.36); v=[bm2.verts.new(q) for q in(B,B+e*l*.35-s,B+e*l,B+e*l*.35+s)]; bm2.faces.new(v)
+    p.add(bm2,'leaf',(.130,.200,.065),(.050,.095,.040),1.,0,.4,smooth=True); p.done()
+bamboo('bamboo_a',2,5); bamboo('bamboo_b',8,4)
+p=P('jizo'); p.add(lathe([(.30,-.05),(.30,.10),(.24,.13)],12,(0,0,0),.012,4),'stone',ST,ST2,3,.8); p.add(lathe([(.19,.10),(.215,.22),(.19,.50),(.15,.66),(.075,.735)],16,(0,0,0),.008,5),'stone',ST,ST2,3,.7,smooth=True)
+bm=bmesh.new(); bmesh.ops.create_icosphere(bm,subdivisions=3,radius=.125)
+for v in bm.verts:
+    v.co.z*=1.12; f=v.co.normalized()
+    if f.y<-.5: v.co.y-=.012*max(0,1-abs(f.x)*5)*max(0,1-abs(f.z+.05)*4); v.co.y+=.012*max(0,1-abs(abs(f.x)-.35)*7)*max(0,1-abs(f.z-.08)*7)
+bmesh.ops.translate(bm,vec=(0,0,.84),verts=bm.verts); p.add(bm,'stone',ST,ST2,4,.5,smooth=True)
+for q in(-1,1): p.add(tube([(q*.16,-.06,.55),(q*.15,-.16,.42),(q*.02,-.20,.46)],[.05,.045,.032],8),'stone',ST,ST2,4,.4,smooth=True)
+bm=bmesh.new(); g={}
+for i in range(13):
+    for j in range(5): a=-1.9+i/12*3.8; rr=.115+j*.030+.006*math.sin(i*2.1+j); g[i,j]=bm.verts.new((math.sin(a)*rr,-math.cos(a)*rr,.735-j*.052*(1.2 if abs(a)<1 else .8)))
+for i in range(12):
+    for j in range(4): bm.faces.new((g[i,j],g[i,j+1],g[i+1,j+1],g[i+1,j]))
+p.add(bm,'paper',(.46,.045,.035),(.24,.022,.020),5,0,.4,smooth=True); p.done()
+p=P('sotoba'); r=random.Random(5)
+for i in range(6):
+    x=-.75+i*.30+r.uniform(-.06,.06); H=r.uniform(1.5,2.3); w=.095; bm=bmesh.new(); pr=[(w/2,0),(w/2,H-.42),(w*.32,H-.40),(w/2,H-.34),(w/2,H-.27),(w*.32,H-.25),(w/2,H-.19),(w*.5,H-.12),(0,H)]; pr=pr+[(-a,b) for a,b in pr[-2::-1]]
+    F=[bm.verts.new((a,-.008,b-.25)) for a,b in pr]; B=[bm.verts.new((a,.008,b-.25)) for a,b in pr]; bm.faces.new(F); bm.faces.new(B[::-1])
+    for j in range(len(pr)): bm.faces.new((F[j],B[j],B[(j+1)%len(pr)],F[(j+1)%len(pr)]))
+    bmesh.ops.transform(bm,matrix=(Matrix.Rotation(r.uniform(-.13,.13),3,'Y')@Matrix.Rotation(r.uniform(-.12,.05),3,'X')).to_4x4(),verts=bm.verts); bmesh.ops.translate(bm,vec=(x,r.uniform(-.12,.12),0),verts=bm.verts); p.add(bm,'wood',(.215,.170,.115),(.085,.065,.045),3.2,.1,.5,seed=i)
+    for j in range(4): p.add(box(.05,.004,.10,(x,-.016,H-.72-j*.17),0),'wood',(.015,.014,.014))
+p.done()
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT,'shrine.glb'),export_format='GLB',use_selection=True,export_vertex_color='NAME',export_vertex_color_name='Color',export_all_vertex_colors=False,export_texcoords=True,export_yup=True,export_apply=True)
 print('KB',os.path.getsize(os.path.join(OUT,'shrine.glb'))//1024)

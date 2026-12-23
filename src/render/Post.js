@@ -24,7 +24,7 @@ export class Post {
         if(stop>0.){ float R=length(c); float m=smoothstep(stR,stR-.06,R)*stop; float g=dot(col,vec3(.3,.6,.1)); vec3 q=mix(vec3(pow(g,.82))*vec3(.80,1.10,1.02),vec3(1.)-exp2(-vec3(g)*1.4),.25); col=mix(col,q,m*.88); col+=vec3(.3,1.,.75)*exp(-pow((R-stR)/.03,2.))*stop*(stR<1.4?1.:0.); }
         float v=smoothstep(1.35,.30,length(c*vec2(.80,1.))); col*=mix(.42,1.,v);
         if(hurt>0.){ float n=vn(vU*vec2(9.,6.))*.6+vn(vU*23.)*.4; float e=smoothstep(.36,.92,length(c*vec2(.72,1.05))+n*.22-.08); col=mix(col,vec3(.30,.010,.012)*(.6+n),e*hurt*.88); }
-        col=aces(col); if(ink>0.){ float n=vn(vU*vec2(7.*asp,7.))*.55+vn(vU*vec2(26.*asp,26.))*.30+vn(vU*vec2(90.*asp,90.))*.15; float d=length(c)*.42+n*.62; col=mix(col,vec3(.043,.043,.055),smoothstep(1.12-ink*1.25,1.02-ink*1.25,1.-d)); }
+        col=aces(col); if(ink>0.){ float n=vn(vU*vec2(7.*asp,7.))*.55+vn(vU*vec2(26.*asp,26.))*.30+vn(vU*vec2(90.*asp,90.))*.15; float d=length(c)*.42+n*.62; col=mix(col,vec3(.043,.043,.055),smoothstep(0.,.10,ink*1.3-(1.-d))); }
         col=mix(col*12.92,1.055*pow(max(col,vec3(0.)),vec3(1./2.4))-.055,step(.0031308,col)); col+=(h(vU*vec2(1920.,1080.)+T)-.5)*.022; gl_FragColor=vec4(col,1.); }`, this.U);
   }
   setSize(w, h, ratio) {

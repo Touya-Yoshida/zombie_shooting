@@ -1,5 +1,5 @@
 // 得点の付け方が変わったので新しい鍵に保存する。以前の記録(flame_alchemist_scores_v1)は消さずに残す
-const STORAGE_KEY = 'shikabane_scores_v2';
+const STORAGE_KEY = 'shikabane_scores_v3';
 const MAX_PER_MODE = 10;
 
 function loadAll() {

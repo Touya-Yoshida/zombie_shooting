@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="カメラに映した自分の手で屍を祓う、三分間のブラウザゲーム。" />
+    <meta name="description" content="カメラに映した自分の手で屍を祓い、夜の参道を進むブラウザゲーム。" />
     <meta name="theme-color" content="#0b0b0e" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <title>屍祓 — 夜明けまで、三分。</title>
+    <title>屍祓 — 屍を祓い、山門へ。</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0b0e'/%3E%3Cpath d='M5 9h22M8 14h16M11 9v17M21 9v17' stroke='%23e0473a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
   </head>
   <body data-s="load">
@@ -18,7 +18,7 @@
 
     <div id="hud" hidden>
       <div id="score-box"><div id="score">0</div><div id="combo"><b></b>連<span></span></div></div>
-      <div id="night"><i></i><span id="clock">03:00</span></div>
+      <div id="night"><i></i><span id="clock">参道</span></div>
       <div id="boss" hidden><span>山門の主</span><i></i></div>
       <div id="hp"><span>命</span><i></i><b>100</b></div>
       <button id="ult" type="button"><i></i><div><span>奥義</span><b></b></div></button>
@@ -36,7 +36,7 @@
     <section class="screen" id="load"><div id="load-in"><b>屍祓</b><i></i><span>参道に灯をともしています</span></div></section>
 
     <section class="screen" id="title" hidden>
-      <header><h1>屍祓</h1><p class="ruby">しかばねばらい</p><p class="lead">夜明けまで、三分。</p></header>
+      <header><h1>屍祓</h1><p class="ruby">しかばねばらい</p><p class="lead">屍を祓い、山門へ。</p></header>
       <div class="pick">
         <div class="who"><b id="who-name"></b><span id="who-role"></span><p id="who-move"></p><p id="who-tip"></p></div>
         <div class="hands">
@@ -47,7 +47,7 @@
       </div>
       <div class="go">
         <div class="seg" role="radiogroup" aria-label="遊び方">
-          <label><input type="radio" name="mode" value="timed" checked /><span>三分</span></label>
+          <label><input type="radio" name="mode" value="timed" checked /><span>一夜</span></label>
           <label><input type="radio" name="mode" value="endless" /><span>明けない夜</span></label>
         </div>
         <button id="start" class="main" type="button" data-focus>カメラで始める</button>
@@ -68,11 +68,11 @@
 
     <section class="screen" id="result" hidden>
       <div class="left"><h1></h1><p class="hint"></p></div>
-      <div class="right"><div class="top"><span class="rank"></span><div><b class="pts"></b><span class="new">自己最高</span></div></div><dl></dl><div class="row"><button id="res-title" type="button">題字へ</button><button id="again" class="main" type="button" data-focus>もう一夜</button></div></div>
+      <div class="right"><div class="top"><span class="rank"></span><div><b class="pts"></b><span class="new">自己最高</span></div></div><dl></dl><div class="row"><button id="res-title" type="button">題字へ</button><button id="again" class="main" type="button" data-focus>もう一夜</button><button id="cont" type="button" hidden>この陣から続ける</button></div></div>
     </section>
 
     <section class="screen veil" id="scores" hidden>
-      <div class="card wide"><h2>記録</h2><div class="seg" role="radiogroup" aria-label="記録の種類"><label><input type="radio" name="tab" value="timed" checked /><span>三分</span></label><label><input type="radio" name="tab" value="endless" /><span>明けない夜</span></label></div><ol></ol><p>まだ記録がありません。最初の一夜を越えましょう。</p><div class="row"><button id="scores-back" type="button" data-focus>戻る</button></div></div>
+      <div class="card wide"><h2>記録</h2><div class="seg" role="radiogroup" aria-label="記録の種類"><label><input type="radio" name="tab" value="timed" checked /><span>一夜</span></label><label><input type="radio" name="tab" value="endless" /><span>明けない夜</span></label></div><ol></ol><p>まだ記録がありません。最初の一夜を越えましょう。</p><div class="row"><button id="scores-back" type="button" data-focus>戻る</button></div></div>
     </section>
 
     <section class="screen veil" id="set" hidden>
@@ -82,6 +82,7 @@
         <label class="ln"><span>狙いの助け</span><input id="s-assist" type="range" min="0" max="1.6" step=".1" /></label>
         <label class="ln"><span>画質</span><select id="s-q"><option value="auto">自動</option><option value="2">高い</option><option value="1">ふつう</option><option value="0">軽い</option></select></label>
         <label class="ln"><span>揺れと閃光を抑える</span><input id="s-calm" type="checkbox" /></label>
+        <label class="ln"><span>自分の手の表示</span><select id="s-hand"><option value="act">技を出す時だけ</option><option value="always">いつも</option><option value="never">出さない</option></select></label>
         <label class="ln"><span>分身を映す</span><input id="s-av" type="checkbox" /></label>
         <label class="ln"><span>手の読み取りを表示</span><input id="s-debug" type="checkbox" /></label>
         <div class="row"><button id="set-back" type="button" data-focus>戻る</button></div>

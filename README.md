@@ -1,10 +1,18 @@
 # 屍祓（しかばねばらい）
 
-夜明けまで、三分。カメラに映した自分の手で屍を祓う、ブラウザのゲーム。
+夜の参道を、山門まで進む。カメラに映した自分の手で屍を祓う、ブラウザのゲーム。
 
 **遊ぶ → https://touya-yoshida.github.io/zombie_shooting/**
 
 カメラがなくても、マウスか指で遊べる。スマホは横持ちがおすすめ。
+
+## 進み方
+
+- 陣は八つ。その陣の屍をすべて祓うと、自分の目線のまま次の陣へ走る。
+- 参道、墓地、朱の橋、千本鳥居、石段を越え、山門で主を祓うと夜が明ける。
+- 走る間に漂う人魂を祓うと、命と奥義のゲージが少し戻る。
+- 倒れても、得点を半分にしてその陣から続けられる。
+- 自分の手は技を出す時だけ映る。設定で「いつも」「出さない」も選べる。
 
 ## 五人の祓い手
 
@@ -45,7 +53,7 @@ npm run preview  # 公開版と同じ置き場所で確かめる
 | 場所 | 役割 |
 |---|---|
 | `src/input` | 手の認識(別スレッド)、手つきの判定、マウスと指、通信の蓋 |
-| `src/game` | 進行、敵、式神、奥義、稽古場、出し方の調整(`Director.js`) |
+| `src/game` | 道のり(`Course.js`)、陣と進行(`Director.js`)、敵、式神、奥義、稽古場 |
 | `src/render` | 場面、光の後処理、粒と技の演出、手の表示 |
 | `src/ui` `src/audio` | 画面と、すべてその場で合成する音 |
 | `tools/models` | 人物・敵・式神・参道を式から作る(下記) |
@@ -60,6 +68,12 @@ npm run preview  # 公開版と同じ置き場所で確かめる
 python3 -m venv .venv && .venv/bin/pip install -r tools/models/requirements.txt
 sh tools/models/bake_all.sh "$PWD/.venv/bin/python" /tmp/raw
 node tools/models/pack.mjs /tmp/raw public/models/v2
+```
+
+手の形(握る、指す、指を鳴らすなど)は、関節の動く範囲の中で指どうしの当たり方を計算して決める。
+
+```sh
+.venv/bin/python tools/models/hand_poses.py > src/render/handShapes.js
 ```
 
 ### 手つきの判定を測る

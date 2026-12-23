@@ -54,5 +54,5 @@ export const POSES = {
 };
 export function mixPose(a, b, t) {
   const A = POSES[a] || a, B = POSES[b] || b, m = (x, y) => x + (y - x) * t;
-  return { curl: A.curl.map((v, i) => m(v, B.curl[i])), pinch: m(A.pinch || 0, B.pinch || 0), spread: m(A.spread ?? 1, B.spread ?? 1), rot: [0, 1, 2].map((i) => m(A.rot?.[i] || 0, B.rot?.[i] || 0)) };
+  return { s: [a, b, t], curl: A.curl.map((v, i) => m(v, B.curl[i])), pinch: m(A.pinch || 0, B.pinch || 0), spread: m(A.spread ?? 1, B.spread ?? 1), rot: [0, 1, 2].map((i) => m(A.rot?.[i] || 0, B.rot?.[i] || 0)) };
 }
